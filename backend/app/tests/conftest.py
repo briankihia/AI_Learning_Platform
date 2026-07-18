@@ -12,6 +12,9 @@ from app.database import get_session, current_workspace_id
 from app.config import settings
 from app.models import Tier, User, Workspace
 
+settings.GEMINI_API_KEY = "mock-key-for-testing"
+settings.OPENAI_API_KEY = "mock-key-for-testing"
+
 # Use in-memory SQLite for asynchronous testing
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 

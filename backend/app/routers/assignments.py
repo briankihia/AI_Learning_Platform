@@ -234,8 +234,8 @@ async def submit_answer(
     await session.commit()
     await session.refresh(db_submission)
 
-    # If feedback mode is INSTANT_SOCRATIC and attempt is incorrect, scaffold the SocraticChatState
-    if assignment.feedback_mode == "INSTANT_SOCRATIC" and not is_correct:
+    # If feedback mode is INSTANT_SOCRATIC, scaffold the SocraticChatState
+    if assignment.feedback_mode == "INSTANT_SOCRATIC":
         # Check if chat state already exists
         stmt = select(SocraticChatState).where(SocraticChatState.submission_id == db_submission.id)
         res = await session.execute(stmt)

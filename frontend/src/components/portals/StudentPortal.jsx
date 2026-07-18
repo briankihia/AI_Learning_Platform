@@ -153,6 +153,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
   const [answers, setAnswers] = useState({});
   const [submissions, setSubmissions] = useState({}); // Stores submission response status: "correct" | "incorrect" | submission ID
   const [activeSubmissionId, setActiveSubmissionId] = useState({}); // Maps questionId -> submissionId
+  const [conversations, setConversations] = useState({}); // Maps questionId -> boolean (chat display for correct answers)
   
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -181,6 +182,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
     setAnswers({});
     setSubmissions({});
     setActiveSubmissionId({});
+    setConversations({});
     try {
       const details = await api.assignments.get(assignment.id);
       setQuestions(details.questions || []);
@@ -202,7 +204,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
       
       if (res.is_correct) {
         setSubmissions((prev) => ({ ...prev, [question.id]: "correct" }));
-        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: null }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
       } else {
         setSubmissions((prev) => ({ ...prev, [question.id]: "incorrect" }));
         setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
@@ -326,9 +328,27 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                     submissionId={activeSubmissionId[activeQuestion.id]}
                     onCorrectAttempt={() => {
                       setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
-                      setActiveSubmissionId((prev) => ({ ...prev, [activeQuestion.id]: null }));
                     }}
                   />
+                )}
+
+                {submissions[activeQuestion.id] === "correct" && activeSubmissionId[activeQuestion.id] && (
+                  <div className="mt-3">
+                    <button
+                      onClick={() => setConversations(prev => ({ ...prev, [activeQuestion.id]: !prev[activeQuestion.id] }))}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100/80 px-3 py-1.5 rounded-lg transition-all"
+                    >
+                      {conversations[activeQuestion.id] ? "💬 Hide Conversation" : "💬 Converse with AI Tutor"}
+                    </button>
+                    {conversations[activeQuestion.id] && (
+                      <SocraticChat
+                        submissionId={activeSubmissionId[activeQuestion.id]}
+                        onCorrectAttempt={() => {
+                          setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                        }}
+                      />
+                    )}
+                  </div>
                 )}
               </Card>
 

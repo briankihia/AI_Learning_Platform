@@ -157,6 +157,7 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
   const [answers, setAnswers] = useState({});
   const [submissions, setSubmissions] = useState({});
   const [activeSubmissionId, setActiveSubmissionId] = useState({});
+  const [conversations, setConversations] = useState({});
 
   const loadVaultAssignments = async () => {
     try {
@@ -203,6 +204,7 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
     setAnswers({});
     setSubmissions({});
     setActiveSubmissionId({});
+    setConversations({});
     try {
       const details = await api.assignments.get(assignment.id);
       setQuestions(details.questions || []);
@@ -223,7 +225,7 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
       const res = await api.assignments.submit(selectedAssignment.id, question.id, attempt);
       if (res.is_correct) {
         setSubmissions((prev) => ({ ...prev, [question.id]: "correct" }));
-        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: null }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
       } else {
         setSubmissions((prev) => ({ ...prev, [question.id]: "incorrect" }));
         setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
@@ -437,9 +439,27 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
                       submissionId={activeSubmissionId[activeQuestion.id]}
                       onCorrectAttempt={() => {
                         setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
-                        setActiveSubmissionId((prev) => ({ ...prev, [activeQuestion.id]: null }));
                       }}
                     />
+                  )}
+
+                  {submissions[activeQuestion.id] === "correct" && activeSubmissionId[activeQuestion.id] && (
+                    <div className="mt-3">
+                      <button
+                        onClick={() => setConversations(prev => ({ ...prev, [activeQuestion.id]: !prev[activeQuestion.id] }))}
+                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100/80 px-3 py-1.5 rounded-lg transition-all"
+                      >
+                        {conversations[activeQuestion.id] ? "💬 Hide Conversation" : "💬 Converse with AI Tutor"}
+                      </button>
+                      {conversations[activeQuestion.id] && (
+                        <SocraticChat
+                          submissionId={activeSubmissionId[activeQuestion.id]}
+                          onCorrectAttempt={() => {
+                            setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                          }}
+                        />
+                      )}
+                    </div>
                   )}
                 </Card>
 

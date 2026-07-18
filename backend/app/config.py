@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=1440)
     OPENAI_API_KEY: str = Field(default="mock-key")
     LLM_MODEL: str = Field(default="gpt-4o-mini")
+    GEMINI_API_KEY: str = Field(default="mock-key-for-testing")
+    GEMINI_MODEL: str = Field(default="gemini-2.5-flash")
 
     class Config:
         env_file = ".env"
