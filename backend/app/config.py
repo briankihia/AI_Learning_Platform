@@ -1,0 +1,18 @@
+from pydantic_settings import BaseSettings
+from pydantic import Field
+
+class Settings(BaseSettings):
+    DATABASE_URL: str = Field(default="sqlite+aiosqlite:///:memory:")
+    TEST_DATABASE_URL: str = Field(default="sqlite+aiosqlite:///:memory:")
+    JWT_SECRET: str = Field(default="8f5db9990525bd9df5359cd0b37cc226685f0962aa3b0b5e28a529a67448cc29")
+    JWT_ALGORITHM: str = Field(default="HS256")
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=1440)
+    OPENAI_API_KEY: str = Field(default="mock-key")
+    LLM_MODEL: str = Field(default="gpt-4o-mini")
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+        extra = "ignore"
+
+settings = Settings()

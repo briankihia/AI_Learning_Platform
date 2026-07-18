@@ -1,0 +1,148 @@
+import uuid
+from typing import List, Optional, Dict, Any
+from decimal import Decimal
+from pydantic import BaseModel, Field
+
+# User Schemas
+class UserCreate(BaseModel):
+    email: str = Field(..., description="Unique email address of the user")
+    password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
+    role: str = Field(default="WorkspaceStudent", description="SuperAdmin, Teacher, WorkspaceStudent, IndividualStudent")
+    workspace_id: Optional[uuid.UUID] = Field(default=None, description="Workspace ID users belong to (nullable)")
+
+class UserUpdate(BaseModel):
+    email: Optional[str] = Field(default=None, description="Updated email address")
+    password: Optional[str] = Field(default=None, min_length=6, description="Updated password")
+    role: Optional[str] = Field(default=None, description="SuperAdmin, Teacher, WorkspaceStudent, IndividualStudent")
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+class UserOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    role: str
+    workspace_id: Optional[uuid.UUID]
+
+    class Config:
+        from_attributes = True
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str
+    user: UserOut
+
+# Workspace & Tier Schemas
+class WorkspaceCreate(BaseModel):
+    name: str
+    tier_id: uuid.UUID
+
+class WorkspaceOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    creator_id: Optional[uuid.UUID]
+    tier_id: uuid.UUID
+    status: str
+
+    class Config:
+        from_attributes = True
+
+class TierOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    max_students: int
+    monthly_price: Decimal
+
+    class Config:
+        from_attributes = True
+
+# Question Schemas
+class QuestionCreate(BaseModel):
+    question_text: str
+    correct_answer: str
+    step_by_step_solution: List[str]
+
+class QuestionOut(BaseModel):
+    id: uuid.UUID
+    assignment_id: uuid.UUID
+    question_text: str
+    correct_answer: str
+    step_by_step_solution: List[str]
+
+    class Config:
+        from_attributes = True
+
+# Assignment Schemas
+class AssignmentCreate(BaseModel):
+    title: str
+    feedback_mode: str = Field(default="INSTANT_SOCRATIC", description="INSTANT_SOCRATIC or EXAM_MODE")
+    ai_rigor: str = Field(default="COACHING", description="STRICT, COACHING, or LENIENT")
+    is_published: bool = False
+    questions: Optional[List[QuestionCreate]] = None
+
+class AssignmentOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    workspace_id: uuid.UUID
+    creator_id: uuid.UUID
+    feedback_mode: str
+    ai_rigor: str
+    is_published: bool
+
+    class Config:
+        from_attributes = True
+
+class AssignmentDetailOut(AssignmentOut):
+    questions: List[QuestionOut] = []
+
+# Submission Schemas
+class SubmissionCreate(BaseModel):
+    submitted_answer: str
+
+class SubmissionOut(BaseModel):
+    id: uuid.UUID
+    question_id: uuid.UUID
+    student_id: uuid.UUID
+    submitted_answer: str
+    is_correct: bool
+    status: str
+    workspace_id: Optional[uuid.UUID]
+
+    class Config:
+        from_attributes = True
+
+# Socratic Chat Schemas
+class SocraticChatRequest(BaseModel):
+    submission_id: uuid.UUID
+    message: str
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+class SocraticChatStateOut(BaseModel):
+    id: uuid.UUID
+    submission_id: uuid.UUID
+    chat_history: List[Dict[str, Any]]
+    active_step_index: int
+    workspace_id: Optional[uuid.UUID]
+
+    class Config:
+        from_attributes = True
+
+# Analytics Schemas
+class WorkspaceAnalytics(BaseModel):
+    workspace_id: uuid.UUID
+    workspace_name: str
+    tier_name: str
+    status: str
+    total_users: int
+    total_teachers: int
+    total_students: int
+    total_assignments: int
+    total_submissions: int
+    accuracy_rate: float
+    socratic_conversations: int
+    total_chat_messages: int
+

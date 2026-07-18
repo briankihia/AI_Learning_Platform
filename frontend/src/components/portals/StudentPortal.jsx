@@ -1,0 +1,396 @@
+import React, { useState, useEffect, useRef } from "react";
+import {
+  FileText,
+  ListChecks,
+  Sparkles,
+  Send,
+  CheckCircle2,
+  XCircle,
+  ArrowLeft,
+  ArrowRight,
+  MessageCircle,
+  AlertCircle
+} from "lucide-react";
+import { Card } from "../ui/Card";
+import { SubTabs } from "../ui/SubTabs";
+import { Pill } from "../ui/Pill";
+import { PrimaryButton, SecondaryButton } from "../ui/Button";
+import { api } from "../../services/api";
+
+function SocraticChat({ submissionId, onCorrectAttempt }) {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const chatEndRef = useRef(null);
+
+  const loadChatState = async () => {
+    try {
+      const state = await api.socratic.getChatState(submissionId);
+      // Map API history roles to chat roles
+      setMessages(state.chat_history || []);
+    } catch (err) {
+      console.error("Failed to load chat history: ", err);
+    }
+  };
+
+  useEffect(() => {
+    loadChatState();
+  }, [submissionId]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const handleSend = async (text) => {
+    if (!text.trim()) return;
+    setError("");
+    setInput("");
+    setLoading(true);
+
+    // Append user message immediately
+    const userMsg = { role: "user", content: text };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      // Append an empty assistant message to populate during streaming
+      setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
+
+      await api.socratic.chatStream(
+        submissionId,
+        text,
+        (chunk) => {
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last && last.role === "assistant") {
+              last.content += chunk;
+            }
+            return next;
+          });
+        },
+        async () => {
+          setLoading(false);
+          // Reload fully from backend to synchronize
+          await loadChatState();
+        }
+      );
+    } catch (err) {
+      setError("Failed to connect to Socratic Tutor. Please retry.");
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+      <div className="flex items-center gap-2 mb-3">
+        <div className="h-6 w-6 rounded-full bg-amber-500 flex items-center justify-center">
+          <Sparkles className="h-3.5 w-3.5 text-white" />
+        </div>
+        <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
+          Socratic AI Tutor
+        </span>
+      </div>
+
+      {error && (
+        <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-lg mb-3 flex items-center gap-1.5">
+          <AlertCircle className="h-3.5 w-3.5" /> {error}
+        </div>
+      )}
+
+      <div className="space-y-2.5 mb-3 max-h-64 overflow-y-auto pr-1">
+        {messages.map((m, i) => (
+          <div
+            key={i}
+            className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+          >
+            <div
+              className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+                m.role === "user"
+                  ? "bg-indigo-600 text-white rounded-br-sm"
+                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm"
+              }`}
+            >
+              {m.content}
+            </div>
+          </div>
+        ))}
+        <div ref={chatEndRef} />
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={loading}
+            onKeyDown={(e) => e.key === "Enter" && handleSend(input)}
+            placeholder={loading ? "Tutor is streaming guidance..." : "Type your reasoning or answer correction..."}
+            className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200"
+          />
+          <button
+            onClick={() => handleSend(input)}
+            disabled={loading || !input.trim()}
+            className="rounded-xl bg-indigo-600 text-white p-2.5 hover:bg-indigo-700 transition-all duration-200 disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const StudentPortal = ({ tab, onChangeTab }) => {
+
+  
+  // Assignment selection
+  const [assignments, setAssignments] = useState([]);
+  const [activeAssignment, setActiveAssignment] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [submissions, setSubmissions] = useState({}); // Stores submission response status: "correct" | "incorrect" | submission ID
+  const [activeSubmissionId, setActiveSubmissionId] = useState({}); // Maps questionId -> submissionId
+  
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadAssignments = async () => {
+    setLoading(true);
+    try {
+      const list = await api.assignments.list();
+      setAssignments(list);
+    } catch (err) {
+      setError("Failed to load school assignments.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAssignments();
+  }, []);
+
+  const selectAssignment = async (assignment) => {
+    setLoading(true);
+    setError("");
+    setActiveAssignment(assignment);
+    setCurrentIdx(0);
+    setAnswers({});
+    setSubmissions({});
+    setActiveSubmissionId({});
+    try {
+      const details = await api.assignments.get(assignment.id);
+      setQuestions(details.questions || []);
+    } catch (err) {
+      setError("Failed to load assignment details.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmitAnswer = async (qIdx) => {
+    const question = questions[qIdx];
+    const attempt = answers[question.id] || "";
+    if (!attempt.trim()) return;
+
+    setError("");
+    try {
+      const res = await api.assignments.submit(activeAssignment.id, question.id, attempt);
+      
+      if (res.is_correct) {
+        setSubmissions((prev) => ({ ...prev, [question.id]: "correct" }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: null }));
+      } else {
+        setSubmissions((prev) => ({ ...prev, [question.id]: "incorrect" }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
+      }
+    } catch (err) {
+      setError("Error submitting answer. Please retry.");
+    }
+  };
+
+  const activeQuestion = questions[currentIdx];
+  const progress = questions.length
+    ? Math.round((Object.values(submissions).filter(v => v === "correct").length / questions.length) * 100)
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      {!activeAssignment ? (
+        <div className="max-w-2xl mx-auto space-y-4">
+          <div className="text-center py-6">
+            <h1 className="text-xl font-semibold text-slate-900">Your Active Classroom Assignments</h1>
+            <p className="text-sm text-slate-500 mt-1">Select an assignment to begin your guided Socratic practice.</p>
+          </div>
+          
+          <Card className="p-0 overflow-hidden divide-y divide-slate-100">
+            {loading ? (
+              <p className="text-center py-8 text-sm text-slate-400">Loading assignments...</p>
+            ) : assignments.length === 0 ? (
+              <p className="text-center py-8 text-sm text-slate-400">No published assignments in your workspace.</p>
+            ) : (
+              assignments.map((a) => (
+                <div
+                  key={a.id}
+                  onClick={() => selectAssignment(a)}
+                  className="p-5 hover:bg-slate-50/50 cursor-pointer flex items-center justify-between transition-all duration-200"
+                >
+                  <div>
+                    <h3 className="font-semibold text-slate-800 text-sm">{a.title}</h3>
+                    <p className="text-xs text-slate-400 mt-1">Mode: {a.feedback_mode === "INSTANT_SOCRATIC" ? "Socratic AI Coaching" : "Graded Quiz"}</p>
+                  </div>
+                  <PrimaryButton>Start Practice</PrimaryButton>
+                </div>
+              ))
+            )}
+          </Card>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+            <div>
+              <button
+                onClick={() => setActiveAssignment(null)}
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-2"
+              >
+                <ArrowLeft className="h-3 w-3" /> Back to Assignment List
+              </button>
+              <h1 className="text-lg font-semibold text-slate-900">{activeAssignment.title}</h1>
+              <p className="text-xs text-slate-500 mt-1">
+                Active practice · {questions.length} questions
+              </p>
+            </div>
+            
+            <div className="w-48">
+              <div className="flex justify-between items-center text-xs text-slate-500 mb-1 font-medium">
+                <span>Progress</span>
+                <span>{progress}%</span>
+              </div>
+              <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 rounded-full transition-all duration-500"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {tab === "assignment" && questions.length > 0 && activeQuestion && (
+            <div className="space-y-4">
+              <Card className="p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
+                  {submissions[activeQuestion.id] === "correct" && (
+                    <Pill tone="green">
+                      <CheckCircle2 className="h-3 w-3" /> Correct
+                    </Pill>
+                  )}
+                  {submissions[activeQuestion.id] === "incorrect" && !activeSubmissionId[activeQuestion.id] && (
+                    <Pill tone="red">
+                      <XCircle className="h-3 w-3" /> Retry Attempt
+                    </Pill>
+                  )}
+                </div>
+
+                <p className="text-base font-semibold text-slate-800 mb-6">{activeQuestion.question_text}</p>
+                
+                <div className="flex gap-2">
+                  <input
+                    value={answers[activeQuestion.id] || ""}
+                    onChange={(e) =>
+                      setAnswers((a) => ({ ...a, [activeQuestion.id]: e.target.value }))
+                    }
+                    disabled={submissions[activeQuestion.id] === "correct"}
+                    placeholder="Type your final correct answer..."
+                    className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200 disabled:bg-slate-50"
+                  />
+                  {submissions[activeQuestion.id] !== "correct" && (
+                    <PrimaryButton onClick={() => handleSubmitAnswer(currentIdx)}>
+                      Submit Answer
+                    </PrimaryButton>
+                  )}
+                </div>
+
+                {submissions[activeQuestion.id] === "incorrect" && activeSubmissionId[activeQuestion.id] && (
+                  <SocraticChat
+                    submissionId={activeSubmissionId[activeQuestion.id]}
+                    onCorrectAttempt={() => {
+                      setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                      setActiveSubmissionId((prev) => ({ ...prev, [activeQuestion.id]: null }));
+                    }}
+                  />
+                )}
+              </Card>
+
+              <div className="flex justify-between mt-4">
+                <SecondaryButton
+                  onClick={() => setCurrentIdx((c) => Math.max(0, c - 1))}
+                  disabled={currentIdx === 0}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Previous
+                </SecondaryButton>
+                <SecondaryButton
+                  onClick={() =>
+                    setCurrentIdx((c) => Math.min(questions.length - 1, c + 1))
+                  }
+                  disabled={currentIdx === questions.length - 1}
+                >
+                  Next <ArrowRight className="h-3.5 w-3.5" />
+                </SecondaryButton>
+              </div>
+            </div>
+          )}
+
+          {tab === "progress" && (
+            <Card className="p-0 overflow-hidden">
+              <div className="px-6 pt-5 pb-4 border-b border-slate-100 bg-slate-50/50">
+                <h2 className="font-semibold text-slate-900 text-sm">Progress Checklist</h2>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {questions.map((question, idx) => {
+                  const status = submissions[question.id];
+                  return (
+                    <div
+                      key={question.id}
+                      className="px-6 py-4 flex items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold text-slate-400 mb-0.5">
+                          QUESTION {idx + 1}
+                        </p>
+                        <p className="text-sm font-medium text-slate-700 truncate">
+                          {question.question_text}
+                        </p>
+                      </div>
+                      {status === "correct" && (
+                        <Pill tone="green">
+                          <CheckCircle2 className="h-3 w-3" /> Correct
+                        </Pill>
+                      )}
+                      {status === "incorrect" && (
+                        <Pill tone="amber">
+                          <MessageCircle className="h-3 w-3" /> Socratic Session Active
+                        </Pill>
+                      )}
+                      {!status && <Pill tone="slate">Not attempted</Pill>}
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

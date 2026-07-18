@@ -1,0 +1,469 @@
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Upload,
+  FolderOpen,
+  FileText,
+  FileUp,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  XCircle,
+  Sparkles,
+  AlertCircle,
+  Send,
+  MessageCircle
+} from "lucide-react";
+import { Card } from "../ui/Card";
+import { SubTabs } from "../ui/SubTabs";
+import { Pill } from "../ui/Pill";
+import { PrimaryButton, SecondaryButton } from "../ui/Button";
+import { api } from "../../services/api";
+
+function SocraticChat({ submissionId, onCorrectAttempt }) {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const chatEndRef = useRef(null);
+
+  const loadChatState = async () => {
+    try {
+      const state = await api.socratic.getChatState(submissionId);
+      setMessages(state.chat_history || []);
+    } catch (err) {
+      console.error("Failed to load chat history: ", err);
+    }
+  };
+
+  useEffect(() => {
+    loadChatState();
+  }, [submissionId]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const handleSend = async (text) => {
+    if (!text.trim()) return;
+    setError("");
+    setInput("");
+    setLoading(true);
+
+    const userMsg = { role: "user", content: text };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
+
+      await api.socratic.chatStream(
+        submissionId,
+        text,
+        (chunk) => {
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last && last.role === "assistant") {
+              last.content += chunk;
+            }
+            return next;
+          });
+        },
+        async () => {
+          setLoading(false);
+          await loadChatState();
+        }
+      );
+    } catch (err) {
+      setError("Failed to connect to Socratic Tutor. Please retry.");
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+      <div className="flex items-center gap-2 mb-3">
+        <div className="h-6 w-6 rounded-full bg-amber-500 flex items-center justify-center">
+          <Sparkles className="h-3.5 w-3.5 text-white" />
+        </div>
+        <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
+          Socratic AI Tutor
+        </span>
+      </div>
+
+      {error && (
+        <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-lg mb-3 flex items-center gap-1.5">
+          <AlertCircle className="h-3.5 w-3.5" /> {error}
+        </div>
+      )}
+
+      <div className="space-y-2.5 mb-3 max-h-64 overflow-y-auto pr-1">
+        {messages.map((m, i) => (
+          <div
+            key={i}
+            className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+          >
+            <div
+              className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+                m.role === "user"
+                  ? "bg-indigo-600 text-white rounded-br-sm"
+                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm"
+              }`}
+            >
+              {m.content}
+            </div>
+          </div>
+        ))}
+        <div ref={chatEndRef} />
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={loading}
+            onKeyDown={(e) => e.key === "Enter" && handleSend(input)}
+            placeholder={loading ? "Tutor is streaming guidance..." : "Type your reasoning..."}
+            className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200"
+          />
+          <button
+            onClick={() => handleSend(input)}
+            disabled={loading || !input.trim()}
+            className="rounded-xl bg-indigo-600 text-white p-2.5 hover:bg-indigo-700 transition-all duration-200 disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
+
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState(null);
+  const [questionType, setQuestionType] = useState("AUTO");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const fileRef = useRef(null);
+
+  // Vault/Practice States
+  const [vaultAssignments, setVaultAssignments] = useState([]);
+  const [selectedAssignment, setSelectedAssignment] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [submissions, setSubmissions] = useState({});
+  const [activeSubmissionId, setActiveSubmissionId] = useState({});
+
+  const loadVaultAssignments = async () => {
+    try {
+      const list = await api.assignments.list();
+      setVaultAssignments(list);
+    } catch (err) {
+      console.error("Failed to load vault: ", err);
+    }
+  };
+
+  useEffect(() => {
+    loadVaultAssignments();
+  }, []);
+
+  const handleUploadPDF = async (e) => {
+    e.preventDefault();
+    if (!title || !file) return;
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await api.assignments.uploadPdf(title, file, "INSTANT_SOCRATIC", "COACHING", questionType);
+      setSuccess("PDF uploaded successfully! Structured questions are being parsed in the background.");
+      setTitle("");
+      setFile(null);
+      await loadVaultAssignments();
+      setTimeout(() => {
+        onChangeTab("vault");
+        setSuccess("");
+      }, 1500);
+    } catch (err) {
+      setError(err.message || "Failed to upload and parse PDF");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSelectPractice = async (assignment) => {
+    setLoading(true);
+    setError("");
+    setSelectedAssignment(assignment);
+    setCurrentIdx(0);
+    setAnswers({});
+    setSubmissions({});
+    setActiveSubmissionId({});
+    try {
+      const details = await api.assignments.get(assignment.id);
+      setQuestions(details.questions || []);
+    } catch (err) {
+      setError("Failed to load practice questions.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmitAttempt = async (qIdx) => {
+    const question = questions[qIdx];
+    const attempt = answers[question.id] || "";
+    if (!attempt.trim()) return;
+
+    setError("");
+    try {
+      const res = await api.assignments.submit(selectedAssignment.id, question.id, attempt);
+      if (res.is_correct) {
+        setSubmissions((prev) => ({ ...prev, [question.id]: "correct" }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: null }));
+      } else {
+        setSubmissions((prev) => ({ ...prev, [question.id]: "incorrect" }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
+      }
+    } catch (err) {
+      setError("Failed to grade attempt. Please retry.");
+    }
+  };
+
+  const activeQuestion = questions[currentIdx];
+  const progress = questions.length
+    ? Math.round((Object.values(submissions).filter(v => v === "correct").length / questions.length) * 100)
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      {!selectedAssignment ? (
+        <>
+          <div>
+            <h1 className="text-xl font-semibold text-slate-900 tracking-tight">
+              Self-Guided Practice
+            </h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Upload your own homework worksheets and get instant Socratic AI tutoring on any mistakes.
+            </p>
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {success && (
+            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl p-3">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
+
+          {tab === "upload" && (
+            <Card className="p-6">
+              <h2 className="text-sm font-semibold text-slate-900 mb-4">Auto-scaffold a Practice Session</h2>
+              <form onSubmit={handleUploadPDF} className="space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 mb-1.5 block">Session Title</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Physics Gravity Worksheet"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 mb-1.5 block">Upload Worksheet PDF</label>
+                  <div
+                    onClick={() => fileRef.current?.click()}
+                    className="border-2 border-dashed border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/10 rounded-xl py-8 flex flex-col items-center justify-center cursor-pointer transition-all duration-200"
+                  >
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept=".pdf"
+                      className="hidden"
+                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                    />
+                    <FileUp className="h-8 w-8 text-indigo-500 mb-2" />
+                    <span className="text-xs font-medium text-slate-600">
+                      {file ? file.name : "Select worksheet PDF to extract questions"}
+                    </span>
+                    <span className="text-[10px] text-slate-400 mt-1">PDF up to 20MB</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 mb-1.5 block">Question Extraction Mode</label>
+                  <select
+                    value={questionType}
+                    onChange={(e) => setQuestionType(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-medium text-slate-700"
+                  >
+                    <option value="AUTO">Auto-Detect Type</option>
+                    <option value="OPEN_ENDED">Open-Ended Only</option>
+                    <option value="MULTIPLE_CHOICE">Multiple Choice Only</option>
+                  </select>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <PrimaryButton type="submit" disabled={loading || !title || !file}>
+                    {loading ? "Parsing worksheet..." : "Upload & Parse"}
+                  </PrimaryButton>
+                </div>
+              </form>
+            </Card>
+          )}
+
+          {tab === "vault" && (
+            <Card className="p-0 overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50">
+                <span className="text-xs font-semibold text-slate-600 uppercase tracking-wide">My Worksheet Vault</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {vaultAssignments.length === 0 ? (
+                  <p className="text-center py-8 text-xs text-slate-400">Your practice vault is empty. Upload a PDF to begin!</p>
+                ) : (
+                  vaultAssignments.map((a) => (
+                    <div
+                      key={a.id}
+                      onClick={() => handleSelectPractice(a)}
+                      className="p-5 hover:bg-slate-50/50 cursor-pointer flex items-center justify-between transition-all duration-200"
+                    >
+                      <div>
+                        <span className="text-sm font-semibold text-slate-800 block">{a.title}</span>
+                        <span className="text-[10px] font-mono text-slate-400">{a.id}</span>
+                      </div>
+                      <PrimaryButton>Practice</PrimaryButton>
+                    </div>
+                  ))
+                )}
+              </div>
+            </Card>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+            <div>
+              <button
+                onClick={() => {
+                  setSelectedAssignment(null);
+                  loadVaultAssignments();
+                }}
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-2"
+              >
+                <ArrowLeft className="h-3 w-3" /> Back to Vault
+              </button>
+              <h1 className="text-lg font-semibold text-slate-900">{selectedAssignment.title}</h1>
+            </div>
+
+            <div className="w-48">
+              <div className="flex justify-between items-center text-xs text-slate-500 mb-1 font-medium">
+                <span>Progress</span>
+                <span>{progress}%</span>
+              </div>
+              <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 rounded-full transition-all duration-500"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {questions.length === 0 ? (
+            <Card className="p-6 text-center text-slate-400 text-sm border border-dashed border-slate-200 bg-slate-50/50">
+              Auto-extracting questions from your PDF. Please refresh in a moment...
+              <SecondaryButton onClick={() => handleSelectPractice(selectedAssignment)} className="mx-auto mt-4 text-xs">
+                Check status
+              </SecondaryButton>
+            </Card>
+          ) : (
+            activeQuestion && (
+              <div className="space-y-4">
+                <Card className="p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
+                    {submissions[activeQuestion.id] === "correct" && (
+                      <Pill tone="green">
+                        <CheckCircle2 className="h-3 w-3" /> Correct
+                      </Pill>
+                    )}
+                    {submissions[activeQuestion.id] === "incorrect" && !activeSubmissionId[activeQuestion.id] && (
+                      <Pill tone="red">
+                        <XCircle className="h-3 w-3" /> Needs attention
+                      </Pill>
+                    )}
+                  </div>
+
+                  <p className="text-base font-semibold text-slate-800 mb-6">{activeQuestion.question_text}</p>
+
+                  <div className="flex gap-2">
+                    <input
+                      value={answers[activeQuestion.id] || ""}
+                      onChange={(e) =>
+                        setAnswers((a) => ({ ...a, [activeQuestion.id]: e.target.value }))
+                      }
+                      disabled={submissions[activeQuestion.id] === "correct"}
+                      placeholder="Type your answer..."
+                      className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200 disabled:bg-slate-50"
+                    />
+                    {submissions[activeQuestion.id] !== "correct" && (
+                      <PrimaryButton onClick={() => handleSubmitAttempt(currentIdx)}>
+                        Submit Answer
+                      </PrimaryButton>
+                    )}
+                  </div>
+
+                  {submissions[activeQuestion.id] === "incorrect" && activeSubmissionId[activeQuestion.id] && (
+                    <SocraticChat
+                      submissionId={activeSubmissionId[activeQuestion.id]}
+                      onCorrectAttempt={() => {
+                        setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                        setActiveSubmissionId((prev) => ({ ...prev, [activeQuestion.id]: null }));
+                      }}
+                    />
+                  )}
+                </Card>
+
+                <div className="flex justify-between mt-4">
+                  <SecondaryButton
+                    onClick={() => setCurrentIdx((c) => Math.max(0, c - 1))}
+                    disabled={currentIdx === 0}
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Previous
+                  </SecondaryButton>
+                  <SecondaryButton
+                    onClick={() =>
+                      setCurrentIdx((c) => Math.min(questions.length - 1, c + 1))
+                    }
+                    disabled={currentIdx === questions.length - 1}
+                  >
+                    Next <ArrowRight className="h-3.5 w-3.5" />
+                  </SecondaryButton>
+                </div>
+              </div>
+            )
+          )}
+        </>
+      )}
+    </div>
+  );
+};

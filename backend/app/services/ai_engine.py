@@ -1,0 +1,128 @@
+import openai
+from openai import AsyncOpenAI
+from typing import List, Dict, Any, AsyncGenerator
+from app.config import settings
+
+# Initialize AsyncOpenAI client
+# If mock key is used, client will be initialized but we'll bypass actual api calls in mock mode.
+openai_client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+
+def get_socratic_system_prompt(
+    question_text: str,
+    correct_answer: str,
+    step_by_step_solution: List[str],
+    rigor: str
+) -> str:
+    solution_str = "\n".join(f"Step {i+1}: {step}" for i, step in enumerate(step_by_step_solution))
+    
+    prompt = f"""You are an expert Socratic Tutor. Your goal is to guide the student to discover the correct solution themselves without ever giving it away.
+
+Here is the problem details:
+[QUESTION]
+{question_text}
+
+[CORRECT ANSWER]
+{correct_answer}
+
+[STEP-BY-STEP SOLUTION]
+{solution_str}
+
+CRITICAL SOCRATIC OPERATION WORKFLOW:
+You MUST start your response by performing a silent diagnostic evaluation inside `<thought>...</thought>` tags:
+<thought>
+- Current Step: [Identify which step of the solution the student is currently attempting or just completed]
+- Student Error: [Briefly diagnose any mathematical/conceptual mistake in the student's last message]
+- Tutoring Strategy: [Plan a tiny hint or question to guide them to the next step without giving the answer]
+</thought>
+[Your warm, engaging Socratic response to the student here. Keep it to 1-3 sentences.]
+
+CRITICAL RULES:
+1. NEVER reveal the correct answer directly under any circumstances. Even if the student explicitly asks for it, refuse gently and redirect them.
+2. The student only sees the text outside of the `<thought>` block. Do not refer to the `<thought>` block in your response.
+3. Keep your Socratic response warm, supportive, and highly engaging. Ask only one question at a time.
+"""
+    if rigor == "STRICT":
+        prompt += "\nRIGOR LEVEL: STRICT. Do not accept hand-wavy explanations or skipped steps. Point out even minor notation errors or logical gaps and ask the student to explain their process step-by-step with mathematical precision."
+    elif rigor == "LENIENT":
+        prompt += "\nRIGOR LEVEL: LENIENT. Focus on high-level understanding. If the student gets the core concept right, encourage them and guide them gently to complete the final calculation without being overly pedantic about minor intermediate step details."
+    else:  # COACHING
+        prompt += "\nRIGOR LEVEL: COACHING (Balanced). Support the student with constructive feedback. Congratulate them on what they did right, isolate their specific deviation, and prompt them to think about how to correct that specific error."
+        
+    return prompt
+
+async def stream_socratic_response(
+    question_text: str,
+    correct_answer: str,
+    step_by_step_solution: List[str],
+    chat_history: List[Dict[str, Any]],
+    rigor: str
+) -> AsyncGenerator[str, None]:
+    """
+    Asynchronously streams Socratic guidance to the student based on their attempt and history.
+    """
+    if settings.OPENAI_API_KEY == "mock-key-for-testing" or settings.OPENAI_API_KEY.startswith("mock"):
+        # Mock streaming for testing/dev environments
+        mock_chunks = [
+            "Hello! ",
+            "I noticed you made a step in the right direction. ",
+            "Could you look at how you expanded the equation? ",
+            "What happens to the sign when you move it to the other side?"
+        ]
+        import asyncio
+        for chunk in mock_chunks:
+            await asyncio.sleep(0.05)
+            yield chunk
+        return
+
+    system_prompt = get_socratic_system_prompt(question_text, correct_answer, step_by_step_solution, rigor)
+    
+    messages = [{"role": "system", "content": system_prompt}]
+    for msg in chat_history:
+        messages.append({"role": msg["role"], "content": msg["content"]})
+        
+    try:
+        response_stream = await openai_client.chat.completions.create(
+            model=settings.LLM_MODEL,
+            messages=messages,
+            stream=True,
+            max_tokens=250,
+            temperature=0.3
+        )
+        
+        in_thought = False
+        has_checked_thought = False
+        buffer = ""
+        
+        async for chunk in response_stream:
+            content = chunk.choices[0].delta.content
+            if content is not None:
+                if not has_checked_thought:
+                    buffer += content
+                    if "<thought>" in buffer:
+                        in_thought = True
+                        has_checked_thought = True
+                        if "</thought>" in buffer:
+                            parts = buffer.split("</thought>", 1)
+                            yield parts[1]
+                            buffer = ""
+                            in_thought = False
+                    elif len(buffer) > 20:
+                        yield buffer
+                        buffer = ""
+                        has_checked_thought = True
+                else:
+                    if in_thought:
+                        buffer += content
+                        if "</thought>" in buffer:
+                            parts = buffer.split("</thought>", 1)
+                            yield parts[1]
+                            buffer = ""
+                            in_thought = False
+                    else:
+                        yield content
+                        
+        if buffer and not in_thought:
+            yield buffer
+            
+    except Exception as e:
+        yield f"Error calling AI engine: {str(e)}"

@@ -1,0 +1,318 @@
+const API_BASE_URL = "http://localhost:8000/api/v1";
+
+const getHeaders = (isMultipart = false) => {
+  const token = localStorage.getItem("token");
+  const headers = {};
+  if (!isMultipart) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+};
+
+const formatApiError = (error) => {
+  if (!error) return "Unknown error";
+  if (typeof error.detail === "string") {
+    return error.detail;
+  }
+  if (Array.isArray(error.detail)) {
+    return error.detail
+      .map((err) => {
+        const field = err.loc ? err.loc[err.loc.length - 1] : "field";
+        return `${field}: ${err.msg}`;
+      })
+      .join(", ");
+  }
+  if (error.detail && typeof error.detail === "object") {
+    return JSON.stringify(error.detail);
+  }
+  return error.message || JSON.stringify(error);
+};
+
+export const api = {
+  auth: {
+    login: async (email, password) => {
+      console.log("[API] Logging in with email:", email);
+      
+      const formData = new URLSearchParams();
+      formData.append("username", email);
+      formData.append("password", password);
+
+      const res = await fetch(`${API_BASE_URL}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formData.toString(),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        const formatted = formatApiError(error);
+        console.error("[API] Login failed:", formatted, error);
+        throw new Error(formatted || "Invalid login credentials");
+      }
+      return res.json();
+    },
+
+    register: async (email, password, role, workspaceId = null) => {
+      const sanitizedWorkspaceId = (workspaceId && typeof workspaceId === "string" && workspaceId.trim() !== "") ? workspaceId : null;
+      console.log("[API] Registering user:", {
+        email,
+        passwordLength: password ? password.length : 0,
+        role,
+        workspace_id: sanitizedWorkspaceId
+      });
+
+      const res = await fetch(`${API_BASE_URL}/auth/register`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          email,
+          password,
+          role,
+          workspace_id: sanitizedWorkspaceId,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        const formatted = formatApiError(error);
+        console.error("[API] Registration failed:", formatted, error);
+        throw new Error(formatted || "Registration failed");
+      }
+      return res.json();
+    },
+
+
+    getMe: async () => {
+      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch user profile");
+      return res.json();
+    },
+  },
+
+  workspaces: {
+    list: async () => {
+      const res = await fetch(`${API_BASE_URL}/workspaces`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to list workspaces");
+      return res.json();
+    },
+
+    listPublic: async () => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/public`, {
+        method: "GET",
+      });
+      if (!res.ok) throw new Error("Failed to list public workspaces");
+      return res.json();
+    },
+
+
+    create: async (name, tierId) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ name, tier_id: tierId }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to create workspace");
+      }
+      return res.json();
+    },
+
+    updateStatus: async (workspaceId, status) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/status?status=${status}`, {
+        method: "PUT",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to update workspace status");
+      return res.json();
+    },
+
+    listTiers: async () => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/tiers`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to list subscription tiers");
+      return res.json();
+    },
+
+    createTier: async (name, maxStudents, monthlyPrice) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/tiers`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ name, max_students: maxStudents, monthly_price: monthlyPrice }),
+      });
+      if (!res.ok) throw new Error("Failed to create subscription tier");
+      return res.json();
+    },
+
+    getUsers: async (workspaceId) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/users`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch workspace users");
+      return res.json();
+    },
+
+    updateUser: async (workspaceId, userId, updateData) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/users/${userId}`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify(updateData),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to update user");
+      }
+      return res.json();
+    },
+
+    deleteUser: async (workspaceId, userId) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/users/${userId}`, {
+        method: "DELETE",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to delete user");
+      return true;
+    },
+
+    getAnalytics: async () => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/analytics`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch workspace analytics");
+      return res.json();
+    },
+  },
+
+  assignments: {
+    list: async () => {
+      const res = await fetch(`${API_BASE_URL}/assignments`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to list assignments");
+      return res.json();
+    },
+
+    get: async (id) => {
+      const res = await fetch(`${API_BASE_URL}/assignments/${id}`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to get assignment details");
+      return res.json();
+    },
+
+    create: async (title, feedbackMode, aiRigor, isPublished, questions = []) => {
+      const res = await fetch(`${API_BASE_URL}/assignments`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          title,
+          feedback_mode: feedbackMode,
+          ai_rigor: aiRigor,
+          is_published: isPublished,
+          questions,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to create assignment");
+      return res.json();
+    },
+
+    uploadPdf: async (title, file, feedbackMode = "INSTANT_SOCRATIC", aiRigor = "COACHING", questionType = "AUTO") => {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      // Append query parameters to endpoint URL
+      const url = new URL(`${API_BASE_URL}/assignments/upload-pdf`);
+      url.searchParams.append("title", title);
+      url.searchParams.append("feedback_mode", feedbackMode);
+      url.searchParams.append("ai_rigor", aiRigor);
+      url.searchParams.append("question_type", questionType);
+
+      const res = await fetch(url.toString(), {
+        method: "POST",
+        headers: getHeaders(true), // Is Multipart
+        body: formData,
+      });
+      if (!res.ok) throw new Error("Failed to parse and upload assignment PDF");
+      return res.json();
+    },
+
+    submit: async (assignmentId, questionId, submittedAnswer) => {
+      const res = await fetch(
+        `${API_BASE_URL}/assignments/${assignmentId}/submit/${questionId}`,
+        {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({ submitted_answer: submittedAnswer }),
+        }
+      );
+      if (!res.ok) throw new Error("Failed to submit attempt");
+      return res.json();
+    },
+  },
+
+  socratic: {
+    getChatState: async (submissionId) => {
+      const res = await fetch(`${API_BASE_URL}/socratic/chat-state/${submissionId}`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load chat history");
+      return res.json();
+    },
+
+    chatStream: async (submissionId, message, onChunk, onDone) => {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_BASE_URL}/socratic/chat-stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+        },
+        body: JSON.stringify({ submission_id: submissionId, message }),
+      });
+
+      if (!res.ok) throw new Error("Socratic tutor connection error");
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          // SSE events are separated by double newline
+          const events = buffer.split("\n\n");
+          // Keep the last part if it is incomplete
+          buffer = events.pop() || "";
+
+          for (const event of events) {
+            if (event.startsWith("data: ")) {
+              const text = event.substring(6);
+              if (text) onChunk(text);
+            }
+          }
+        }
+        if (onDone) onDone();
+      } catch (err) {
+        console.error("Stream parsing error: ", err);
+        throw err;
+      }
+    },
+  },
+};
