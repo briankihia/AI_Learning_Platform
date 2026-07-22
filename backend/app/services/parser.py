@@ -3,8 +3,12 @@ import re
 from typing import List
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
+import google.generativeai as genai
 from app.config import settings
-from app.services.ai_engine import openai_client
+
+# Configure Gemini Client if a real key is provided
+if settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("mock"):
+    genai.configure(api_key=settings.GEMINI_API_KEY)
 
 # Pydantic Schemas for Structured Outputs
 class ExtractedQuestion(BaseModel):
@@ -117,7 +121,7 @@ def parse_questions_locally(text: str, question_type: str = "AUTO") -> List[dict
 
 async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> ExtractedQuestionsList:
     """
-    Leverages OpenAI's Structured Outputs to parse questions and steps. 
+    Leverages Google Gemini's Structured Outputs to parse questions and steps. 
     Uses local heuristic preprocessing to minimize token counts.
     """
     local_questions = parse_questions_locally(text, question_type)
@@ -130,7 +134,7 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
             
         compact_text = "\n\n".join(formatted_list)
         
-        if settings.OPENAI_API_KEY == "mock-key-for-testing" or settings.OPENAI_API_KEY.startswith("mock"):
+        if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
             return ExtractedQuestionsList(
                 questions=[
                     ExtractedQuestion(
@@ -145,35 +149,32 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
                 ]
             )
 
-        response = await openai_client.beta.chat.completions.parse(
-            model=settings.LLM_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        f"You are a professional educational parser. You are given a clean list of questions extracted from a worksheet. "
-                        f"Extract and solve each question into the structured format. "
-                        f"For each question:\n"
-                        f"1. Generate a correct final answer. If a correct answer is already provided in the input (e.g. 'Correct Answer: X'), verify it and use it. "
-                        f"If the setting is 'MULTIPLE_CHOICE', format the correct answer as the choice label (e.g., 'A' or 'B' or choice text).\n"
-                        f"2. Generate a pedagogical step-by-step solution showing how to solve the question.\n"
-                        f"3. Do not modify the question text. Keep it exactly as provided."
-                    )
-                },
-                {"role": "user", "content": compact_text}
-            ],
-            response_format=ExtractedQuestionsList
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": ExtractedQuestionsList,
+                "temperature": 0.1
+            }
         )
         
-        parsed = response.choices[0].message.parsed
-        if not parsed:
-            raise ValueError("Failed to parse structure from document content")
-            
-        return parsed
+        prompt = (
+            f"You are a professional educational parser. You are given a clean list of questions extracted from a worksheet. "
+            f"Extract and solve each question into the structured format. "
+            f"For each question:\n"
+            f"1. Generate a correct final answer. If a correct answer is already provided in the input (e.g. 'Correct Answer: X'), verify it and use it. "
+            f"If the setting is 'MULTIPLE_CHOICE', format the correct answer as the choice label (e.g., 'A' or 'B' or choice text).\n"
+            f"2. Generate a pedagogical step-by-step solution showing how to solve the question.\n"
+            f"3. Do not modify the question text. Keep it exactly as provided.\n\n"
+            f"Questions list:\n{compact_text}"
+        )
+        
+        response = await model.generate_content_async(prompt)
+        return ExtractedQuestionsList.model_validate_json(response.text)
 
     else:
         # Fallback to parsing full raw text via LLM
-        if settings.OPENAI_API_KEY == "mock-key-for-testing" or settings.OPENAI_API_KEY.startswith("mock"):
+        if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
             return ExtractedQuestionsList(
                 questions=[
                     ExtractedQuestion(
@@ -187,25 +188,22 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
                 ]
             )
 
-        response = await openai_client.beta.chat.completions.parse(
-            model=settings.LLM_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        f"You are a professional educational parser. Extract questions, final correct answers, and step-by-step solutions from the text. "
-                        f"Filter the questions based on the desired format: {question_type}. "
-                        f"If 'MULTIPLE_CHOICE', only extract questions that have choice options (A, B, C, D) and make the correct answer represent the correct choice letter/text. "
-                        f"If 'OPEN_ENDED', extract open-ended/math questions."
-                    )
-                },
-                {"role": "user", "content": text}
-            ],
-            response_format=ExtractedQuestionsList
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": ExtractedQuestionsList,
+                "temperature": 0.1
+            }
         )
         
-        parsed = response.choices[0].message.parsed
-        if not parsed:
-            raise ValueError("Failed to parse structure from document content")
-            
-        return parsed
+        prompt = (
+            f"You are a professional educational parser. Extract questions, final correct answers, and step-by-step solutions from the text. "
+            f"Filter the questions based on the desired format: {question_type}. "
+            f"If 'MULTIPLE_CHOICE', only extract questions that have choice options (A, B, C, D) and make the correct answer represent the correct choice letter/text. "
+            f"If 'OPEN_ENDED', extract open-ended/math questions.\n\n"
+            f"Source Text:\n{text}"
+        )
+
+        response = await model.generate_content_async(prompt)
+        return ExtractedQuestionsList.model_validate_json(response.text)

@@ -9,13 +9,16 @@ import {
   ArrowLeft,
   ArrowRight,
   MessageCircle,
-  AlertCircle
+  AlertCircle,
+  Terminal
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
 import { Pill } from "../ui/Pill";
 import { PrimaryButton, SecondaryButton } from "../ui/Button";
 import { api } from "../../services/api";
+import { CodePlayground } from "../ui/CodePlayground";
+import { MarkdownRenderer } from "../ui/MarkdownRenderer";
 
 function SocraticChat({ submissionId, onCorrectAttempt }) {
   const [messages, setMessages] = useState([]);
@@ -111,7 +114,7 @@ function SocraticChat({ submissionId, onCorrectAttempt }) {
                   : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm"
               }`}
             >
-              {m.content}
+              <MarkdownRenderer content={m.content} />
             </div>
           </div>
         ))}
@@ -153,9 +156,11 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
   const [answers, setAnswers] = useState({});
   const [submissions, setSubmissions] = useState({}); // Stores submission response status: "correct" | "incorrect" | submission ID
   const [activeSubmissionId, setActiveSubmissionId] = useState({}); // Maps questionId -> submissionId
+  const [conversations, setConversations] = useState({}); // Maps questionId -> boolean (chat display for correct answers)
   
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [showPlayground, setShowPlayground] = useState(false);
 
   const loadAssignments = async () => {
     setLoading(true);
@@ -181,9 +186,24 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
     setAnswers({});
     setSubmissions({});
     setActiveSubmissionId({});
+    setConversations({});
     try {
       const details = await api.assignments.get(assignment.id);
       setQuestions(details.questions || []);
+
+      const initialSubmissions = {};
+      const initialSubmissionIds = {};
+      const initialAnswers = {};
+      if (details.submissions) {
+        details.submissions.forEach((s) => {
+          initialSubmissions[s.question_id] = s.is_correct ? "correct" : "incorrect";
+          initialSubmissionIds[s.question_id] = s.id;
+          initialAnswers[s.question_id] = s.submitted_answer;
+        });
+      }
+      setSubmissions(initialSubmissions);
+      setActiveSubmissionId(initialSubmissionIds);
+      setAnswers(initialAnswers);
     } catch (err) {
       setError("Failed to load assignment details.");
     } finally {
@@ -202,7 +222,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
       
       if (res.is_correct) {
         setSubmissions((prev) => ({ ...prev, [question.id]: "correct" }));
-        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: null }));
+        setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
       } else {
         setSubmissions((prev) => ({ ...prev, [question.id]: "incorrect" }));
         setActiveSubmissionId((prev) => ({ ...prev, [question.id]: res.id }));
@@ -214,7 +234,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
 
   const activeQuestion = questions[currentIdx];
   const progress = questions.length
-    ? Math.round((Object.values(submissions).filter(v => v === "correct").length / questions.length) * 100)
+    ? Math.round((Object.keys(submissions).length / questions.length) * 100)
     : 0;
 
   return (
@@ -286,68 +306,116 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
           )}
 
           {tab === "assignment" && questions.length > 0 && activeQuestion && (
-            <div className="space-y-4">
-              <Card className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
-                  {submissions[activeQuestion.id] === "correct" && (
-                    <Pill tone="green">
-                      <CheckCircle2 className="h-3 w-3" /> Correct
-                    </Pill>
-                  )}
-                  {submissions[activeQuestion.id] === "incorrect" && !activeSubmissionId[activeQuestion.id] && (
-                    <Pill tone="red">
-                      <XCircle className="h-3 w-3" /> Retry Attempt
-                    </Pill>
-                  )}
-                </div>
+            <div className={`grid grid-cols-1 ${showPlayground ? "lg:grid-cols-12" : "max-w-3xl mx-auto"} gap-6 transition-all duration-300`}>
+              {/* Question Left Pane */}
+              <div className={`${showPlayground ? "lg:col-span-7" : "w-full"} space-y-4`}>
+                <Card className="p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
+                    
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setShowPlayground(!showPlayground)}
+                        className={`text-xs font-semibold px-3 py-1.5 rounded-lg border flex items-center gap-1.5 transition-all duration-200 ${
+                          showPlayground
+                            ? "bg-indigo-50 border-indigo-200 text-indigo-700 shadow-sm"
+                            : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <Terminal className="h-3.5 w-3.5" />
+                        <span>{showPlayground ? "Close Sandbox" : "Open Code Sandbox"}</span>
+                      </button>
 
-                <p className="text-base font-semibold text-slate-800 mb-6">{activeQuestion.question_text}</p>
-                
-                <div className="flex gap-2">
-                  <input
-                    value={answers[activeQuestion.id] || ""}
-                    onChange={(e) =>
-                      setAnswers((a) => ({ ...a, [activeQuestion.id]: e.target.value }))
+                      {submissions[activeQuestion.id] === "correct" && (
+                        <Pill tone="green">
+                          <CheckCircle2 className="h-3 w-3" /> Correct
+                        </Pill>
+                      )}
+                      {submissions[activeQuestion.id] === "incorrect" && !activeSubmissionId[activeQuestion.id] && (
+                        <Pill tone="red">
+                          <XCircle className="h-3 w-3" /> Retry Attempt
+                        </Pill>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-base font-semibold text-slate-800 mb-6">{activeQuestion.question_text}</p>
+                  
+                  <div className="flex gap-2">
+                    <input
+                      value={answers[activeQuestion.id] || ""}
+                      onChange={(e) =>
+                        setAnswers((a) => ({ ...a, [activeQuestion.id]: e.target.value }))
+                      }
+                      disabled={!!submissions[activeQuestion.id]}
+                      placeholder="Type your final correct answer..."
+                      className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200 disabled:bg-slate-50"
+                    />
+                    {!submissions[activeQuestion.id] && (
+                      <PrimaryButton onClick={() => handleSubmitAnswer(currentIdx)}>
+                        Submit Answer
+                      </PrimaryButton>
+                    )}
+                  </div>
+
+                  {submissions[activeQuestion.id] === "incorrect" && activeSubmissionId[activeQuestion.id] && (
+                    <SocraticChat
+                      submissionId={activeSubmissionId[activeQuestion.id]}
+                      onCorrectAttempt={() => {
+                        setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                      }}
+                    />
+                  )}
+
+                  {submissions[activeQuestion.id] === "correct" && activeSubmissionId[activeQuestion.id] && (
+                    <div className="mt-3">
+                      <button
+                        onClick={() => setConversations(prev => ({ ...prev, [activeQuestion.id]: !prev[activeQuestion.id] }))}
+                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100/80 px-3 py-1.5 rounded-lg transition-all"
+                      >
+                        {conversations[activeQuestion.id] ? "💬 Hide Conversation" : "💬 Converse with AI Tutor"}
+                      </button>
+                      {conversations[activeQuestion.id] && (
+                        <SocraticChat
+                          submissionId={activeSubmissionId[activeQuestion.id]}
+                          onCorrectAttempt={() => {
+                            setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+                </Card>
+
+                <div className="flex justify-between mt-4">
+                  <SecondaryButton
+                    onClick={() => setCurrentIdx((c) => Math.max(0, c - 1))}
+                    disabled={currentIdx === 0}
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Previous
+                  </SecondaryButton>
+                  <SecondaryButton
+                    onClick={() =>
+                      setCurrentIdx((c) => Math.min(questions.length - 1, c + 1))
                     }
-                    disabled={submissions[activeQuestion.id] === "correct"}
-                    placeholder="Type your final correct answer..."
-                    className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200 disabled:bg-slate-50"
-                  />
-                  {submissions[activeQuestion.id] !== "correct" && (
-                    <PrimaryButton onClick={() => handleSubmitAnswer(currentIdx)}>
-                      Submit Answer
-                    </PrimaryButton>
-                  )}
+                    disabled={currentIdx === questions.length - 1}
+                  >
+                    Next <ArrowRight className="h-3.5 w-3.5" />
+                  </SecondaryButton>
                 </div>
+              </div>
 
-                {submissions[activeQuestion.id] === "incorrect" && activeSubmissionId[activeQuestion.id] && (
-                  <SocraticChat
-                    submissionId={activeSubmissionId[activeQuestion.id]}
-                    onCorrectAttempt={() => {
-                      setSubmissions((prev) => ({ ...prev, [activeQuestion.id]: "correct" }));
-                      setActiveSubmissionId((prev) => ({ ...prev, [activeQuestion.id]: null }));
+              {/* Code Playground Right Pane */}
+              {showPlayground && (
+                <div className="lg:col-span-5 h-[580px] lg:sticky lg:top-24">
+                  <CodePlayground
+                    onClose={() => setShowPlayground(false)}
+                    onInsertAnswer={(text) => {
+                      setAnswers((a) => ({ ...a, [activeQuestion.id]: text }));
                     }}
                   />
-                )}
-              </Card>
-
-              <div className="flex justify-between mt-4">
-                <SecondaryButton
-                  onClick={() => setCurrentIdx((c) => Math.max(0, c - 1))}
-                  disabled={currentIdx === 0}
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" /> Previous
-                </SecondaryButton>
-                <SecondaryButton
-                  onClick={() =>
-                    setCurrentIdx((c) => Math.min(questions.length - 1, c + 1))
-                  }
-                  disabled={currentIdx === questions.length - 1}
-                >
-                  Next <ArrowRight className="h-3.5 w-3.5" />
-                </SecondaryButton>
-              </div>
+                </div>
+              )}
             </div>
           )}
 

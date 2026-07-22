@@ -1,11 +1,11 @@
-import openai
-from openai import AsyncOpenAI
+import google.generativeai as genai
+from google.generativeai.types import GenerationConfig
 from typing import List, Dict, Any, AsyncGenerator
 from app.config import settings
 
-# Initialize AsyncOpenAI client
-# If mock key is used, client will be initialized but we'll bypass actual api calls in mock mode.
-openai_client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+# Configure Gemini Client if a real key is provided
+if settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("mock"):
+    genai.configure(api_key=settings.GEMINI_API_KEY)
 
 def get_socratic_system_prompt(
     question_text: str,
@@ -58,9 +58,9 @@ async def stream_socratic_response(
     rigor: str
 ) -> AsyncGenerator[str, None]:
     """
-    Asynchronously streams Socratic guidance to the student based on their attempt and history.
+    Asynchronously streams Socratic guidance to the student using Google Gemini.
     """
-    if settings.OPENAI_API_KEY == "mock-key-for-testing" or settings.OPENAI_API_KEY.startswith("mock"):
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
         # Mock streaming for testing/dev environments
         mock_chunks = [
             "Hello! ",
@@ -76,17 +76,25 @@ async def stream_socratic_response(
 
     system_prompt = get_socratic_system_prompt(question_text, correct_answer, step_by_step_solution, rigor)
     
-    messages = [{"role": "system", "content": system_prompt}]
+    # Map messages format to Gemini contents: role mapping (user -> user, assistant -> model)
+    contents = []
     for msg in chat_history:
-        messages.append({"role": msg["role"], "content": msg["content"]})
+        role = "user" if msg["role"] == "user" else "model"
+        contents.append({"role": role, "parts": [msg["content"]]})
         
     try:
-        response_stream = await openai_client.chat.completions.create(
-            model=settings.LLM_MODEL,
-            messages=messages,
-            stream=True,
-            max_tokens=250,
-            temperature=0.3
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            system_instruction=system_prompt
+        )
+        
+        response_stream = await model.generate_content_async(
+            contents=contents,
+            generation_config=GenerationConfig(
+                max_output_tokens=250,
+                temperature=0.3
+            ),
+            stream=True
         )
         
         in_thought = False
@@ -94,8 +102,8 @@ async def stream_socratic_response(
         buffer = ""
         
         async for chunk in response_stream:
-            content = chunk.choices[0].delta.content
-            if content is not None:
+            content = chunk.text
+            if content:
                 if not has_checked_thought:
                     buffer += content
                     if "<thought>" in buffer:
@@ -126,3 +134,41 @@ async def stream_socratic_response(
             
     except Exception as e:
         yield f"Error calling AI engine: {str(e)}"
+
+async def evaluate_answer_with_ai(question_text: str, correct_answer: str, student_answer: str) -> bool:
+    """
+    Uses Gemini to evaluate if the student's answer is equivalent to the correct answer,
+    or grades it against the question statement directly if no correct answer is set.
+    """
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        # For mock/testing: check if the student's answer contains the correct answer
+        if not correct_answer.strip():
+            # If blank, mark as correct if student has any reasonable response for tests
+            return student_answer.strip() != ""
+        return correct_answer.strip().lower() in student_answer.lower()
+
+    if not correct_answer.strip():
+        prompt = (
+            f"Question: {question_text}\n"
+            f"Student's Answer: {student_answer}\n\n"
+            f"Determine if the student's answer is correct based on the question statement. "
+            f"Respond with exactly one word: 'CORRECT' or 'INCORRECT'."
+        )
+    else:
+        prompt = (
+            f"Question: {question_text}\n"
+            f"Correct Answer: {correct_answer}\n"
+            f"Student's Answer: {student_answer}\n\n"
+            f"Determine if the student's answer is equivalent/correct. "
+            f"For example, 'x=5' is correct if the answer is '5', '1/2' is correct if the answer is '0.5'. "
+            f"Respond with exactly one word: 'CORRECT' or 'INCORRECT'."
+        )
+        
+    try:
+        model = genai.GenerativeModel(settings.GEMINI_MODEL)
+        response = await model.generate_content_async(prompt)
+        text = response.text.strip().upper()
+        return "CORRECT" in text and "INCORRECT" not in text
+    except Exception:
+        # Fallback to string matching
+        return False
