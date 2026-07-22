@@ -79,3 +79,18 @@ async def test_parse_questions_from_text_mock():
     assert len(res.questions) == 1
     assert res.questions[0].question_text == "Solve 2x = 10."
     assert res.questions[0].correct_answer == "5"
+
+@pytest.mark.asyncio
+async def test_evaluate_answer_with_ai_mock():
+    from app.services.ai_engine import evaluate_answer_with_ai
+    
+    # 1. Test standard match
+    assert await evaluate_answer_with_ai("What is 2+2?", "4", "4") is True
+    
+    # 2. Test equivalent match in mock mode (e.g. contains correct answer)
+    assert await evaluate_answer_with_ai("Solve 2x = 10", "5", "x = 5") is True
+    assert await evaluate_answer_with_ai("Solve 2x = 10", "5", "6") is False
+    
+    # 3. Test empty answer key grading (any non-empty response correct in mock)
+    assert await evaluate_answer_with_ai("Explain photosynthesis.", "", "Plants use sunlight to make food.") is True
+    assert await evaluate_answer_with_ai("Explain photosynthesis.", "", "") is False

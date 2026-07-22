@@ -1,4 +1,4 @@
-const API_BASE_URL = "http://localhost:8000/api/v1";
+const API_BASE_URL = "http://localhost:8005/api/v1";
 
 const getHeaders = (isMultipart = false) => {
   const token = localStorage.getItem("token");
@@ -259,6 +259,15 @@ export const api = {
         }
       );
       if (!res.ok) throw new Error("Failed to submit attempt");
+      return res.json();
+    },
+
+    getTeacherDashboardAnalytics: async () => {
+      const res = await fetch(`${API_BASE_URL}/assignments/teacher/dashboard-analytics`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load teacher dashboard analytics");
       return res.json();
     },
   },

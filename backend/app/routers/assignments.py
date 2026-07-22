@@ -122,6 +122,120 @@ async def list_assignments(
     res = await session.execute(stmt)
     return res.scalars().all()
 
+@router.get("/teacher/dashboard-analytics")
+async def get_teacher_dashboard_analytics(
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    from app.database import current_workspace_id
+    workspace_id = current_workspace_id.get()
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="Workspace context is required")
+        
+    stmt = select(User).where(
+        User.workspace_id == workspace_id,
+        User.role.in_(["WorkspaceStudent", "IndividualStudent"])
+    )
+    res = await session.execute(stmt)
+    students = res.scalars().all()
+    
+    stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
+    res = await session.execute(stmt)
+    assignments = res.scalars().all()
+    
+    assignment_ids = [a.id for a in assignments]
+    questions = []
+    if assignment_ids:
+        stmt = select(Question).where(Question.assignment_id.in_(assignment_ids))
+        res = await session.execute(stmt)
+        questions = res.scalars().all()
+        
+    question_ids = [q.id for q in questions]
+    question_map = {q.id: q for q in questions}
+    total_questions_count = len(question_ids)
+    
+    submissions = []
+    if question_ids:
+        from app.models import Submission
+        stmt = select(Submission).where(Submission.question_id.in_(question_ids))
+        res = await session.execute(stmt)
+        submissions = res.scalars().all()
+        
+    chat_states = []
+    submission_ids = [s.id for s in submissions]
+    if submission_ids:
+        from app.models import SocraticChatState
+        stmt = select(SocraticChatState).where(SocraticChatState.submission_id.in_(submission_ids))
+        res = await session.execute(stmt)
+        chat_states = res.scalars().all()
+        
+    chat_state_map = {cs.submission_id: cs for cs in chat_states}
+    
+    student_progress = []
+    for student in students:
+        student_subs = [s for s in submissions if s.student_id == student.id]
+        submitted_count = len(student_subs)
+        correct_count = sum(1 for s in student_subs if s.is_correct)
+        
+        progress_pct = (submitted_count / total_questions_count * 100) if total_questions_count > 0 else 0.0
+        accuracy_pct = (correct_count / submitted_count * 100) if submitted_count > 0 else 0.0
+        
+        ai_chats_count = 0
+        for s in student_subs:
+            cs = chat_state_map.get(s.id)
+            if cs and len(cs.chat_history) > 1:
+                ai_chats_count += 1
+                
+        student_progress.append({
+            "student_id": student.id,
+            "student_email": student.email,
+            "total_questions": total_questions_count,
+            "submitted_questions": submitted_count,
+            "correct_questions": correct_count,
+            "progress_percentage": round(progress_pct, 1),
+            "accuracy_percentage": round(accuracy_pct, 1),
+            "ai_chats_count": ai_chats_count
+        })
+        
+    failed_counts = {}
+    for s in submissions:
+        if not s.is_correct:
+            failed_counts[s.question_id] = failed_counts.get(s.question_id, 0) + 1
+            
+    most_failed = []
+    for q_id, count in sorted(failed_counts.items(), key=lambda x: x[1], reverse=True):
+        q = question_map.get(q_id)
+        if q:
+            most_failed.append({
+                "question_id": q.id,
+                "question_text": q.question_text,
+                "fail_count": count,
+                "correct_answer": q.correct_answer
+            })
+            
+    ai_help_activity = []
+    for s in submissions:
+        cs = chat_state_map.get(s.id)
+        if cs and len(cs.chat_history) > 1:
+            q = question_map.get(s.question_id)
+            student_user = next((st for st in students if st.id == s.student_id), None)
+            student_email = student_user.email if student_user else "Unknown Student"
+            
+            ai_help_activity.append({
+                "student_email": student_email,
+                "question_text": q.question_text if q else "Unknown Question",
+                "message_count": len(cs.chat_history),
+                "submission_id": s.id,
+                "chat_history": cs.chat_history
+            })
+            
+    return {
+        "student_progress": student_progress,
+        "most_failed_questions": most_failed,
+        "ai_help_activity": ai_help_activity
+    }
+
 @router.get("/{assignment_id}", response_model=AssignmentDetailOut)
 async def get_assignment(
     assignment_id: uuid.UUID,
@@ -139,8 +253,21 @@ async def get_assignment(
     res = await session.execute(stmt)
     questions = res.scalars().all()
     
+    # Load student's submissions for these questions
+    student_submissions = []
+    if current_user.role in ["WorkspaceStudent", "IndividualStudent"]:
+        question_ids = [q.id for q in questions]
+        if question_ids:
+            from app.models import Submission
+            sub_stmt = select(Submission).where(
+                Submission.question_id.in_(question_ids),
+                Submission.student_id == current_user.id
+            )
+            sub_res = await session.execute(sub_stmt)
+            student_submissions = sub_res.scalars().all()
+            
     # Construct response explicitly to avoid async lazy loading greenlet errors
-    from app.schemas.schemas import QuestionOut
+    from app.schemas.schemas import QuestionOut, SubmissionOut
     return AssignmentDetailOut(
         id=assignment.id,
         title=assignment.title,
@@ -158,6 +285,18 @@ async def get_assignment(
                 step_by_step_solution=q.step_by_step_solution
             )
             for q in questions
+        ],
+        submissions=[
+            SubmissionOut(
+                id=s.id,
+                question_id=s.question_id,
+                student_id=s.student_id,
+                submitted_answer=s.submitted_answer,
+                is_correct=s.is_correct,
+                status=s.status,
+                workspace_id=s.workspace_id
+            )
+            for s in student_submissions
         ]
     )
 
@@ -217,10 +356,30 @@ async def submit_answer(
     if not question or question.assignment_id != assignment_id:
         raise HTTPException(status_code=404, detail="Question not found in this assignment")
 
-    # String-matching check for correctness
+    # Check if student has already submitted an answer for this question
+    stmt = select(Submission).where(
+        Submission.question_id == question_id,
+        Submission.student_id == current_user.id
+    )
+    res = await session.execute(stmt)
+    existing_submission = res.scalar_one_or_none()
+    if existing_submission:
+        raise HTTPException(
+            status_code=400,
+            detail="You have already submitted an answer for this question."
+        )
+
+    # String-matching check for correctness with AI fallback
     student_ans = submission_in.submitted_answer.strip()
-    correct_ans = question.correct_answer.strip()
-    is_correct = student_ans.lower() == correct_ans.lower()
+    correct_ans = (question.correct_answer or "").strip()
+    
+    is_correct = False
+    if correct_ans:
+        is_correct = student_ans.lower() == correct_ans.lower()
+        
+    if not is_correct:
+        from app.services.ai_engine import evaluate_answer_with_ai
+        is_correct = await evaluate_answer_with_ai(question.question_text, correct_ans, student_ans)
 
     db_submission = Submission(
         question_id=question_id,

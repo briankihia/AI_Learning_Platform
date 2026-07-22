@@ -92,7 +92,7 @@ async def chat_stream(
 @router.get("/chat-state/{submission_id}", response_model=SocraticChatStateOut)
 async def get_chat_state(
     submission_id: uuid.UUID,
-    current_user: User = Depends(require_role(["WorkspaceStudent", "IndividualStudent"])),
+    current_user: User = Depends(require_role(["WorkspaceStudent", "IndividualStudent", "Teacher", "SuperAdmin"])),
     workspace: Optional[Workspace] = Depends(get_current_workspace),
     session: AsyncSession = Depends(get_session)
 ):

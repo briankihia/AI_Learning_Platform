@@ -95,6 +95,7 @@ class AssignmentOut(BaseModel):
 
 class AssignmentDetailOut(AssignmentOut):
     questions: List[QuestionOut] = []
+    submissions: List["SubmissionOut"] = []
 
 # Submission Schemas
 class SubmissionCreate(BaseModel):

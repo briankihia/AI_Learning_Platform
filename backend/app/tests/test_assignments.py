@@ -114,3 +114,119 @@ async def test_multitenancy_isolation(client: AsyncClient, db_session):
     items_a2 = list_a2.json()
     assert len(items_a2) == 1
     assert items_a2[0]["title"] == "Assignment for School B"
+
+@pytest.mark.asyncio
+async def test_teacher_dashboard_analytics_and_locking(client: AsyncClient, db_session):
+    stmt = select(Tier).where(Tier.name == "Basic")
+    res = await db_session.execute(stmt)
+    tier = res.scalar_one()
+
+    # Create SuperAdmin
+    admin_token = await create_test_user(client, "admin2@system.com", "SuperAdmin")
+
+    # Create Workspace
+    res_w = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Analytics School", "tier_id": str(tier.id)},
+        headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    w_id = res_w.json()["id"]
+
+    # Register Teacher
+    res_t = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "teach@school.com", "password": "password123", "role": "Teacher", "workspace_id": w_id}
+    )
+    t_token = (await client.post("/api/v1/auth/login", data={"username": "teach@school.com", "password": "password123"})).json()["access_token"]
+
+    # Register Student
+    res_s = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "stud@school.com", "password": "password123", "role": "WorkspaceStudent", "workspace_id": w_id}
+    )
+    s_token = (await client.post("/api/v1/auth/login", data={"username": "stud@school.com", "password": "password123"})).json()["access_token"]
+
+    # Create Assignment with 2 questions
+    res_a = await client.post(
+        "/api/v1/assignments",
+        json={
+            "title": "Math assignment",
+            "feedback_mode": "INSTANT_SOCRATIC",
+            "ai_rigor": "COACHING",
+            "is_published": True,
+            "questions": [
+                {
+                    "question_text": "What is 10/2?",
+                    "correct_answer": "5",
+                    "step_by_step_solution": ["Divide 10 by 2 to get 5"]
+                },
+                {
+                    "question_text": "What is 5*5?",
+                    "correct_answer": "25",
+                    "step_by_step_solution": ["Multiply 5 by 5 to get 25"]
+                }
+            ]
+        },
+        headers={"Authorization": f"Bearer {t_token}"}
+    )
+    assert res_a.status_code == 201
+    a_id = res_a.json()["id"]
+
+    # Fetch assignment detail to get question IDs
+    res_det_init = await client.get(
+        f"/api/v1/assignments/{a_id}",
+        headers={"Authorization": f"Bearer {s_token}"}
+    )
+    assert res_det_init.status_code == 200
+    a_data = res_det_init.json()
+    q1_id = a_data["questions"][0]["id"]
+
+    # Submit WRONG answer for Q1
+    res_sub1 = await client.post(
+        f"/api/v1/assignments/{a_id}/submit/{q1_id}",
+        json={"submitted_answer": "6"},
+        headers={"Authorization": f"Bearer {s_token}"}
+    )
+    assert res_sub1.status_code == 200
+    assert res_sub1.json()["is_correct"] is False
+
+    # Submit duplicate attempt for Q1 -> Expect 400 Bad Request
+    res_sub_dup = await client.post(
+        f"/api/v1/assignments/{a_id}/submit/{q1_id}",
+        json={"submitted_answer": "5"},
+        headers={"Authorization": f"Bearer {s_token}"}
+    )
+    assert res_sub_dup.status_code == 400
+
+    # Get student's assignment view -> should load detail with submissions list
+    res_det = await client.get(
+        f"/api/v1/assignments/{a_id}",
+        headers={"Authorization": f"Bearer {s_token}"}
+    )
+    assert res_det.status_code == 200
+    det_data = res_det.json()
+    assert len(det_data["submissions"]) == 1
+    assert det_data["submissions"][0]["submitted_answer"] == "6"
+
+    # Fetch teacher dashboard analytics
+    res_anal = await client.get(
+        "/api/v1/assignments/teacher/dashboard-analytics",
+        headers={"Authorization": f"Bearer {t_token}"}
+    )
+    assert res_anal.status_code == 200
+    anal_data = res_anal.json()
+    
+    # Verify student progress metrics
+    assert len(anal_data["student_progress"]) == 1
+    stud_p = anal_data["student_progress"][0]
+    assert stud_p["student_email"] == "stud@school.com"
+    assert stud_p["total_questions"] == 2
+    assert stud_p["submitted_questions"] == 1
+    assert stud_p["correct_questions"] == 0
+    assert stud_p["progress_percentage"] == 50.0
+    assert stud_p["accuracy_percentage"] == 0.0
+
+    # Verify most failed list
+    assert len(anal_data["most_failed_questions"]) == 1
+    assert anal_data["most_failed_questions"][0]["question_id"] == q1_id
+    assert anal_data["most_failed_questions"][0]["fail_count"] == 1
