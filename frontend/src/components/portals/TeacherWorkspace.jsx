@@ -297,7 +297,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                   <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/50">
                     <span className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Assignment List</span>
                   </div>
-                  <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+                  <div className="divide-y divide-slate-100 max-h-[calc(100vh-240px)] overflow-y-auto">
                     {assignments.length === 0 ? (
                       <p className="text-center py-6 text-xs text-slate-400">No assignments created yet.</p>
                     ) : (
@@ -326,7 +326,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
               {/* Right: Selected assignment details */}
               <div className="md:col-span-2">
                 {selectedAssignment ? (
-                  <Card className="p-6">
+                  <Card className="p-6 max-h-[calc(100vh-240px)] overflow-y-auto">
                     <div className="flex justify-between items-start border-b border-slate-100 pb-4 mb-4">
                       <div>
                         <h3 className="font-semibold text-slate-900 text-base">{selectedAssignment.title}</h3>
