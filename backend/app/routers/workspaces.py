@@ -59,6 +59,17 @@ async def list_workspaces(
     result = await session.execute(select(Workspace))
     return result.scalars().all()
 
+@router.get("/{workspace_id}", response_model=WorkspaceOut)
+async def get_workspace(
+    workspace_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    workspace = await session.get(Workspace, workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return workspace
+
 @router.put("/{workspace_id}/status", response_model=WorkspaceOut)
 async def update_workspace_status(
     workspace_id: uuid.UUID,

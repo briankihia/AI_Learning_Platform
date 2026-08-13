@@ -103,6 +103,15 @@ export const api = {
       return res.json();
     },
 
+    get: async (workspaceId) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to get workspace");
+      return res.json();
+    },
+
     listPublic: async () => {
       const res = await fetch(`${API_BASE_URL}/workspaces/public`, {
         method: "GET",
@@ -262,8 +271,12 @@ export const api = {
       return res.json();
     },
 
-    getTeacherDashboardAnalytics: async () => {
-      const res = await fetch(`${API_BASE_URL}/assignments/teacher/dashboard-analytics`, {
+    getTeacherDashboardAnalytics: async (assignmentId = null) => {
+      let url = `${API_BASE_URL}/assignments/teacher/dashboard-analytics`;
+      if (assignmentId && assignmentId !== "ALL") {
+        url += `?assignment_id=${encodeURIComponent(assignmentId)}`;
+      }
+      const res = await fetch(url, {
         method: "GET",
         headers: getHeaders(),
       });

@@ -22,14 +22,13 @@ export const AuthProvider = ({ children }) => {
       // If user belongs to a workspace, load the workspace details to show its name in UI
       if (profile.workspace_id) {
         try {
-          const workspaces = await api.workspaces.list().catch(() => []);
-          // Since SuperAdmin lists all workspaces, or for others we can filter
-          // In a multi-tenant setup, let's find the matching workspace
-          const match = workspaces.find(w => w.id === profile.workspace_id);
-          if (match) {
-            setWorkspaceName(match.name);
+          if (profile.role === "SuperAdmin") {
+            const workspaces = await api.workspaces.list().catch(() => []);
+            const match = workspaces.find((w) => w.id === profile.workspace_id);
+            setWorkspaceName(match ? match.name : "Active Workspace");
           } else {
-            setWorkspaceName("Active Workspace");
+            const ws = await api.workspaces.get(profile.workspace_id).catch(() => null);
+            setWorkspaceName(ws ? ws.name : "Active Workspace");
           }
         } catch (err) {
           setWorkspaceName("Active Workspace");

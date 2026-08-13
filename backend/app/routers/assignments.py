@@ -124,6 +124,7 @@ async def list_assignments(
 
 @router.get("/teacher/dashboard-analytics")
 async def get_teacher_dashboard_analytics(
+    assignment_id: Optional[uuid.UUID] = None,
     current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
     workspace: Optional[Workspace] = Depends(get_current_workspace),
     session: AsyncSession = Depends(get_session)
@@ -140,7 +141,10 @@ async def get_teacher_dashboard_analytics(
     res = await session.execute(stmt)
     students = res.scalars().all()
     
-    stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
+    if assignment_id:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id, Assignment.id == assignment_id)
+    else:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
     res = await session.execute(stmt)
     assignments = res.scalars().all()
     
@@ -176,9 +180,10 @@ async def get_teacher_dashboard_analytics(
     for student in students:
         student_subs = [s for s in submissions if s.student_id == student.id]
         submitted_count = len(student_subs)
+        unique_questions_attempted = len(set(s.question_id for s in student_subs))
         correct_count = sum(1 for s in student_subs if s.is_correct)
         
-        progress_pct = (submitted_count / total_questions_count * 100) if total_questions_count > 0 else 0.0
+        progress_pct = (unique_questions_attempted / total_questions_count * 100) if total_questions_count > 0 else 0.0
         accuracy_pct = (correct_count / submitted_count * 100) if submitted_count > 0 else 0.0
         
         ai_chats_count = 0
@@ -191,9 +196,9 @@ async def get_teacher_dashboard_analytics(
             "student_id": student.id,
             "student_email": student.email,
             "total_questions": total_questions_count,
-            "submitted_questions": submitted_count,
+            "submitted_questions": unique_questions_attempted,
             "correct_questions": correct_count,
-            "progress_percentage": round(progress_pct, 1),
+            "progress_percentage": min(100.0, round(progress_pct, 1)),
             "accuracy_percentage": round(accuracy_pct, 1),
             "ai_chats_count": ai_chats_count
         })
