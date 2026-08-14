@@ -36,6 +36,7 @@ const tabsByRole = {
   IndividualStudent: [
     { key: "upload", label: "Upload worksheet", icon: Upload },
     { key: "vault", label: "Practice vault", icon: FolderOpen },
+    { key: "analytics", label: "Learning Analytics", icon: TrendingUp },
   ],
 };
 
