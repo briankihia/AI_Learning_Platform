@@ -12,7 +12,8 @@ import {
   AlertCircle,
   Send,
   MessageCircle,
-  Terminal
+  Terminal,
+  TrendingUp
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -156,6 +157,7 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
   // Vault/Practice States
   const [vaultAssignments, setVaultAssignments] = useState([]);
   const [selectedAssignment, setSelectedAssignment] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState({});
@@ -163,10 +165,20 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
   const [activeSubmissionId, setActiveSubmissionId] = useState({});
   const [conversations, setConversations] = useState({});
 
+  const loadAnalytics = async () => {
+    try {
+      const summary = await api.assignments.getStudentProgressSummary();
+      setAnalytics(summary);
+    } catch (err) {
+      console.error("Failed to load analytics: ", err);
+    }
+  };
+
   const loadVaultAssignments = async () => {
     try {
       const list = await api.assignments.list();
       setVaultAssignments(list);
+      await loadAnalytics();
     } catch (err) {
       console.error("Failed to load vault: ", err);
     }
@@ -529,9 +541,113 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
                 )}
               </div>
             )
-          )}
+          )
+        }
         </>
       )}
+      {tab === "analytics" && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h1 className="text-xl font-semibold text-slate-900 tracking-tight flex items-center gap-2">
+                    <TrendingUp className="h-5 w-5 text-indigo-600" /> Personal Learning Analytics
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Track your self-guided practice progress, accuracy, and Socratic tutoring history.
+                  </p>
+                </div>
+              </div>
+
+              {/* Overview Stat Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Card className="p-4 bg-indigo-50/50 border border-indigo-100">
+                  <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider block">Overall Completion Rate</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {analytics?.overall_progress || 0}%
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    {analytics?.submitted_questions || 0} of {analytics?.total_questions || 0} extracted questions solved
+                  </span>
+                </Card>
+                <Card className="p-4 bg-emerald-50/50 border border-emerald-100">
+                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider block">First-Attempt Accuracy</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {analytics?.overall_accuracy || 0}%
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    {analytics?.correct_questions || 0} questions correct on first try
+                  </span>
+                </Card>
+                <Card className="p-4 bg-amber-50/50 border border-amber-100">
+                  <span className="text-xs font-bold text-amber-700 uppercase tracking-wider block">Worksheets Completed</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {analytics?.completed_assignments || 0} / {analytics?.total_assignments || 0}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">PDF Worksheets in your vault</span>
+                </Card>
+              </div>
+
+              {/* Worksheets Breakdown Table */}
+              <Card className="p-5">
+                <h3 className="font-semibold text-slate-900 text-sm mb-4">Self-Guided Worksheets Breakdown</h3>
+                
+                {!analytics?.assignment_summaries?.length ? (
+                  <p className="text-center py-8 text-xs text-slate-400">No uploaded worksheets found in your practice vault.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider">
+                          <th className="pb-2.5">Worksheet Title</th>
+                          <th className="pb-2.5">Progress</th>
+                          <th className="pb-2.5">Accuracy</th>
+                          <th className="pb-2.5">Status</th>
+                          <th className="pb-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium">
+                        {analytics.assignment_summaries.map((a) => (
+                          <tr key={a.assignment_id} className="hover:bg-slate-50/50">
+                            <td className="py-3 text-slate-800 font-semibold">{a.title}</td>
+                            <td className="py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden shrink-0">
+                                  <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${a.progress_percentage}%` }} />
+                                </div>
+                                <span className="text-[11px] text-slate-600">{a.submitted_questions}/{a.total_questions} ({a.progress_percentage}%)</span>
+                              </div>
+                            </td>
+                            <td className="py-3">
+                              <Pill tone={a.accuracy_percentage >= 70 ? "green" : a.accuracy_percentage >= 40 ? "amber" : "slate"}>
+                                {a.accuracy_percentage}%
+                              </Pill>
+                            </td>
+                            <td className="py-3">
+                              <Pill tone={a.status === "Completed" ? "green" : a.status === "In Progress" ? "indigo" : "slate"}>
+                                {a.status}
+                              </Pill>
+                            </td>
+                            <td className="py-3 text-right">
+                              <PrimaryButton
+                                onClick={() => {
+                                  const targetWorksheet = vaultAssignments.find(item => item.id === a.assignment_id);
+                                  if (targetWorksheet) selectVaultAssignment(targetWorksheet);
+                                  if (onChangeTab) onChangeTab("vault");
+                                }}
+                                className="px-2.5 py-1 text-[10px]"
+                              >
+                                {a.status === "Completed" ? "Review Practice" : a.status === "In Progress" ? "Resume Practice" : "Start Practice"}
+                              </PrimaryButton>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
     </div>
   );
 };

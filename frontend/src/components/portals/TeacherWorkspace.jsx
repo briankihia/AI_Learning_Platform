@@ -41,8 +41,18 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [selectedSubmissionChat, setSelectedSubmissionChat] = useState(null);
   const [analytics, setAnalytics] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
+  const [selectedAssignmentFilter, setSelectedAssignmentFilter] = useState("ALL");
 
   const fileRef = useRef(null);
+
+  const loadAnalytics = async (filterId = selectedAssignmentFilter) => {
+    try {
+      const stats = await api.assignments.getTeacherDashboardAnalytics(filterId === "ALL" ? null : filterId);
+      setAnalytics(stats);
+    } catch (err) {
+      setError("Failed to load analytics");
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -51,8 +61,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
       const aList = await api.assignments.list();
       setAssignments(aList);
       
-      const stats = await api.assignments.getTeacherDashboardAnalytics();
-      setAnalytics(stats);
+      await loadAnalytics(selectedAssignmentFilter);
     } catch (err) {
       setError(err.message || "Failed to load data");
     } finally {
@@ -288,7 +297,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                   <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/50">
                     <span className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Assignment List</span>
                   </div>
-                  <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+                  <div className="divide-y divide-slate-100 max-h-[calc(100vh-240px)] overflow-y-auto">
                     {assignments.length === 0 ? (
                       <p className="text-center py-6 text-xs text-slate-400">No assignments created yet.</p>
                     ) : (
@@ -317,13 +326,25 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
               {/* Right: Selected assignment details */}
               <div className="md:col-span-2">
                 {selectedAssignment ? (
-                  <Card className="p-6">
+                  <Card className="p-6 max-h-[calc(100vh-240px)] overflow-y-auto">
                     <div className="flex justify-between items-start border-b border-slate-100 pb-4 mb-4">
                       <div>
                         <h3 className="font-semibold text-slate-900 text-base">{selectedAssignment.title}</h3>
                         <p className="text-xs text-slate-400 mt-1">Assignment ID: {selectedAssignment.id}</p>
                       </div>
-                      <Pill tone="green">Published</Pill>
+                      <div className="flex items-center gap-2">
+                        <SecondaryButton
+                          onClick={() => {
+                            setSelectedAssignmentFilter(selectedAssignment.id);
+                            loadAnalytics(selectedAssignment.id);
+                            if (onChangeTab) onChangeTab("submissions");
+                          }}
+                          className="text-xs px-2.5 py-1"
+                        >
+                          View Submissions
+                        </SecondaryButton>
+                        <Pill tone="green">Published</Pill>
+                      </div>
                     </div>
 
                     <div className="space-y-4">
@@ -371,6 +392,31 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
           {tab === "submissions" && (
             <div className="space-y-6">
+              {/* Assignment Filter Selector */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">Filter Submissions & Analytics</span>
+                  <span className="text-[11px] text-slate-500">Select an assignment to view specific student submission progress and accuracy</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Assignment:</label>
+                  <select
+                    value={selectedAssignmentFilter}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedAssignmentFilter(val);
+                      loadAnalytics(val);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 min-w-[220px]"
+                  >
+                    <option value="ALL">All Assignments Combined</option>
+                    {assignments.map((a) => (
+                      <option key={a.id} value={a.id}>{a.title}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               {/* Overview Analytics Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Card className="p-4 bg-indigo-50/50 border border-indigo-100">

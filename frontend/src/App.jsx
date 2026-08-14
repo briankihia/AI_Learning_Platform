@@ -36,6 +36,7 @@ const tabsByRole = {
   IndividualStudent: [
     { key: "upload", label: "Upload worksheet", icon: Upload },
     { key: "vault", label: "Practice vault", icon: FolderOpen },
+    { key: "analytics", label: "Learning Analytics", icon: TrendingUp },
   ],
 };
 
@@ -65,13 +66,13 @@ function DashboardContainer() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 antialiased flex flex-col">
+    <div className="h-screen bg-slate-50 text-slate-900 antialiased flex flex-col overflow-hidden">
       <TopNav />
       
-      <div className="max-w-7xl w-full mx-auto px-6 py-8 flex flex-col md:flex-row gap-8 flex-grow">
-        {/* Left Side Panel (Sidebar) */}
-        <aside className="w-full md:w-64 flex-shrink-0">
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sticky top-24 space-y-1 shadow-sm">
+      <div className="max-w-7xl w-full mx-auto px-6 py-6 flex flex-col md:flex-row gap-6 flex-grow min-h-0 overflow-hidden">
+        {/* Left Side Panel (Sidebar - Pinned) */}
+        <aside className="w-full md:w-64 flex-shrink-0 h-full flex flex-col">
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-1 shadow-xs max-h-full overflow-y-auto">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3.5 block mb-2">
               Dashboard Navigation
             </span>
@@ -84,7 +85,7 @@ function DashboardContainer() {
                   onClick={() => setActiveTab(t.key)}
                   className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-xs font-semibold transition-all duration-200 text-left ${
                     isActive
-                      ? "bg-indigo-50 text-indigo-700 shadow-sm"
+                      ? "bg-indigo-50 text-indigo-700 shadow-xs"
                       : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
                   }`}
                 >
@@ -96,8 +97,8 @@ function DashboardContainer() {
           </div>
         </aside>
 
-        {/* Right Content Area */}
-        <main className="flex-grow min-w-0">
+        {/* Right Content Area (Scrolls independently) */}
+        <main className="flex-grow min-w-0 h-full overflow-y-auto pr-1">
           {user.role === "SuperAdmin" && (
             <SuperAdminDashboard tab={activeTab} onChangeTab={setActiveTab} />
           )}

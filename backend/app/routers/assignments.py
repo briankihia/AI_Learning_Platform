@@ -124,6 +124,7 @@ async def list_assignments(
 
 @router.get("/teacher/dashboard-analytics")
 async def get_teacher_dashboard_analytics(
+    assignment_id: Optional[uuid.UUID] = None,
     current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
     workspace: Optional[Workspace] = Depends(get_current_workspace),
     session: AsyncSession = Depends(get_session)
@@ -140,7 +141,10 @@ async def get_teacher_dashboard_analytics(
     res = await session.execute(stmt)
     students = res.scalars().all()
     
-    stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
+    if assignment_id:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id, Assignment.id == assignment_id)
+    else:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
     res = await session.execute(stmt)
     assignments = res.scalars().all()
     
@@ -176,9 +180,10 @@ async def get_teacher_dashboard_analytics(
     for student in students:
         student_subs = [s for s in submissions if s.student_id == student.id]
         submitted_count = len(student_subs)
+        unique_questions_attempted = len(set(s.question_id for s in student_subs))
         correct_count = sum(1 for s in student_subs if s.is_correct)
         
-        progress_pct = (submitted_count / total_questions_count * 100) if total_questions_count > 0 else 0.0
+        progress_pct = (unique_questions_attempted / total_questions_count * 100) if total_questions_count > 0 else 0.0
         accuracy_pct = (correct_count / submitted_count * 100) if submitted_count > 0 else 0.0
         
         ai_chats_count = 0
@@ -191,9 +196,9 @@ async def get_teacher_dashboard_analytics(
             "student_id": student.id,
             "student_email": student.email,
             "total_questions": total_questions_count,
-            "submitted_questions": submitted_count,
+            "submitted_questions": unique_questions_attempted,
             "correct_questions": correct_count,
-            "progress_percentage": round(progress_pct, 1),
+            "progress_percentage": min(100.0, round(progress_pct, 1)),
             "accuracy_percentage": round(accuracy_pct, 1),
             "ai_chats_count": ai_chats_count
         })
@@ -234,6 +239,89 @@ async def get_teacher_dashboard_analytics(
         "student_progress": student_progress,
         "most_failed_questions": most_failed,
         "ai_help_activity": ai_help_activity
+    }
+
+@router.get("/student/progress-summary")
+async def get_student_progress_summary(
+    current_user: User = Depends(get_current_user),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    from app.database import current_workspace_id
+    workspace_id = current_workspace_id.get()
+    
+    if workspace_id:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
+    else:
+        stmt = select(Assignment)
+    res = await session.execute(stmt)
+    assignments = res.scalars().all()
+    
+    assignment_summaries = []
+    total_questions_all = 0
+    total_submitted_all = 0
+    total_correct_all = 0
+    completed_count = 0
+    
+    for a in assignments:
+        stmt_q = select(Question).where(Question.assignment_id == a.id)
+        res_q = await session.execute(stmt_q)
+        questions = res_q.scalars().all()
+        q_ids = [q.id for q in questions]
+        
+        subs = []
+        if q_ids:
+            from app.models import Submission
+            stmt_s = select(Submission).where(
+                Submission.question_id.in_(q_ids),
+                Submission.student_id == current_user.id
+            )
+            res_s = await session.execute(stmt_s)
+            subs = res_s.scalars().all()
+            
+        q_count = len(questions)
+        sub_count = len(set(s.question_id for s in subs))
+        correct_count = sum(1 for s in subs if s.is_correct)
+        
+        progress_pct = (sub_count / q_count * 100) if q_count > 0 else 0.0
+        accuracy_pct = (correct_count / len(subs) * 100) if subs else 0.0
+        
+        status_str = "Not Started"
+        if q_count > 0 and sub_count >= q_count:
+            status_str = "Completed"
+            completed_count += 1
+        elif sub_count > 0:
+            status_str = "In Progress"
+            
+        total_questions_all += q_count
+        total_submitted_all += sub_count
+        total_correct_all += correct_count
+        
+        assignment_summaries.append({
+            "assignment_id": a.id,
+            "title": a.title,
+            "feedback_mode": a.feedback_mode,
+            "ai_rigor": a.ai_rigor,
+            "total_questions": q_count,
+            "submitted_questions": sub_count,
+            "correct_questions": correct_count,
+            "progress_percentage": min(100.0, round(progress_pct, 1)),
+            "accuracy_percentage": round(accuracy_pct, 1),
+            "status": status_str
+        })
+        
+    overall_accuracy = (total_correct_all / total_submitted_all * 100) if total_submitted_all > 0 else 0.0
+    overall_progress = (total_submitted_all / total_questions_all * 100) if total_questions_all > 0 else 0.0
+    
+    return {
+        "total_assignments": len(assignments),
+        "completed_assignments": completed_count,
+        "total_questions": total_questions_all,
+        "submitted_questions": total_submitted_all,
+        "correct_questions": total_correct_all,
+        "overall_progress": min(100.0, round(overall_progress, 1)),
+        "overall_accuracy": round(overall_accuracy, 1),
+        "assignment_summaries": assignment_summaries
     }
 
 @router.get("/{assignment_id}", response_model=AssignmentDetailOut)
