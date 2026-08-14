@@ -283,6 +283,15 @@ export const api = {
       if (!res.ok) throw new Error("Failed to load teacher dashboard analytics");
       return res.json();
     },
+
+    getStudentProgressSummary: async () => {
+      const res = await fetch(`${API_BASE_URL}/assignments/student/progress-summary`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load student progress summary");
+      return res.json();
+    },
   },
 
   socratic: {

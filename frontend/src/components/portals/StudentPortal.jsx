@@ -158,15 +158,26 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
   const [activeSubmissionId, setActiveSubmissionId] = useState({}); // Maps questionId -> submissionId
   const [conversations, setConversations] = useState({}); // Maps questionId -> boolean (chat display for correct answers)
   
+  const [progressSummary, setProgressSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPlayground, setShowPlayground] = useState(false);
+
+  const loadProgressSummary = async () => {
+    try {
+      const summary = await api.assignments.getStudentProgressSummary();
+      setProgressSummary(summary);
+    } catch (err) {
+      console.error("Failed to load student progress summary", err);
+    }
+  };
 
   const loadAssignments = async () => {
     setLoading(true);
     try {
       const list = await api.assignments.list();
       setAssignments(list);
+      await loadProgressSummary();
     } catch (err) {
       setError("Failed to load school assignments.");
     } finally {
@@ -420,42 +431,140 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
           )}
 
           {tab === "progress" && (
-            <Card className="p-0 overflow-hidden">
-              <div className="px-6 pt-5 pb-4 border-b border-slate-100 bg-slate-50/50">
-                <h2 className="font-semibold text-slate-900 text-sm">Progress Checklist</h2>
+            <div className="space-y-6">
+              {/* Top Overview Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Card className="p-4 bg-indigo-50/50 border border-indigo-100">
+                  <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider block">Overall Completion Rate</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {progressSummary?.overall_progress || 0}%
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    {progressSummary?.submitted_questions || 0} of {progressSummary?.total_questions || 0} questions attempted
+                  </span>
+                </Card>
+                <Card className="p-4 bg-emerald-50/50 border border-emerald-100">
+                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider block">Overall Accuracy Rate</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {progressSummary?.overall_accuracy || 0}%
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    {progressSummary?.correct_questions || 0} questions correct on first try
+                  </span>
+                </Card>
+                <Card className="p-4 bg-amber-50/50 border border-amber-100">
+                  <span className="text-xs font-bold text-amber-700 uppercase tracking-wider block">Worksheets Completed</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {progressSummary?.completed_assignments || 0} / {progressSummary?.total_assignments || 0}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Finished classroom assignments</span>
+                </Card>
               </div>
-              <div className="divide-y divide-slate-100">
-                {questions.map((question, idx) => {
-                  const status = submissions[question.id];
-                  return (
-                    <div
-                      key={question.id}
-                      className="px-6 py-4 flex items-center justify-between gap-4"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-semibold text-slate-400 mb-0.5">
-                          QUESTION {idx + 1}
-                        </p>
-                        <p className="text-sm font-medium text-slate-700 truncate">
-                          {question.question_text}
-                        </p>
-                      </div>
-                      {status === "correct" && (
-                        <Pill tone="green">
-                          <CheckCircle2 className="h-3 w-3" /> Correct
-                        </Pill>
-                      )}
-                      {status === "incorrect" && (
-                        <Pill tone="amber">
-                          <MessageCircle className="h-3 w-3" /> Socratic Session Active
-                        </Pill>
-                      )}
-                      {!status && <Pill tone="slate">Not attempted</Pill>}
+
+              {/* Worksheets Progress Summary Table */}
+              <Card className="p-5">
+                <h3 className="font-semibold text-slate-900 text-sm mb-4">Worksheet Progress & Performance Breakdown</h3>
+                
+                {!progressSummary?.assignment_summaries?.length ? (
+                  <p className="text-center py-8 text-xs text-slate-400">No assigned worksheets found in your workspace.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider">
+                          <th className="pb-2.5">Assignment Title</th>
+                          <th className="pb-2.5">Progress</th>
+                          <th className="pb-2.5">Accuracy</th>
+                          <th className="pb-2.5">Status</th>
+                          <th className="pb-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium">
+                        {progressSummary.assignment_summaries.map((a) => (
+                          <tr key={a.assignment_id} className="hover:bg-slate-50/50">
+                            <td className="py-3 text-slate-800 font-semibold">{a.title}</td>
+                            <td className="py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden shrink-0">
+                                  <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${a.progress_percentage}%` }} />
+                                </div>
+                                <span className="text-[11px] text-slate-600">{a.submitted_questions}/{a.total_questions} ({a.progress_percentage}%)</span>
+                              </div>
+                            </td>
+                            <td className="py-3">
+                              <Pill tone={a.accuracy_percentage >= 70 ? "green" : a.accuracy_percentage >= 40 ? "amber" : "slate"}>
+                                {a.accuracy_percentage}%
+                              </Pill>
+                            </td>
+                            <td className="py-3">
+                              <Pill tone={a.status === "Completed" ? "green" : a.status === "In Progress" ? "indigo" : "slate"}>
+                                {a.status}
+                              </Pill>
+                            </td>
+                            <td className="py-3 text-right">
+                              <PrimaryButton
+                                onClick={() => {
+                                  const fullAssignment = assignments.find(item => item.id === a.assignment_id);
+                                  if (fullAssignment) selectAssignment(fullAssignment);
+                                  if (onChangeTab) onChangeTab("assignment");
+                                }}
+                                className="px-2.5 py-1 text-[10px]"
+                              >
+                                {a.status === "Completed" ? "Review Practice" : a.status === "In Progress" ? "Continue Practice" : "Start Practice"}
+                              </PrimaryButton>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              {/* Active Assignment Question-by-Question Checklist (if selected) */}
+              {activeAssignment && questions.length > 0 && (
+                <Card className="p-0 overflow-hidden border border-indigo-100">
+                  <div className="px-6 pt-5 pb-4 border-b border-slate-100 bg-indigo-50/20 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider block">Question Checklist</span>
+                      <h2 className="font-semibold text-slate-900 text-sm">{activeAssignment.title}</h2>
                     </div>
-                  );
-                })}
-              </div>
-            </Card>
+                    <Pill tone="indigo">{questions.length} Questions</Pill>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {questions.map((question, idx) => {
+                      const status = submissions[question.id];
+                      return (
+                        <div
+                          key={question.id}
+                          className="px-6 py-4 flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold text-slate-400 mb-0.5">
+                              QUESTION {idx + 1}
+                            </p>
+                            <p className="text-sm font-medium text-slate-700 truncate">
+                              {question.question_text}
+                            </p>
+                          </div>
+                          {status === "correct" && (
+                            <Pill tone="green">
+                              <CheckCircle2 className="h-3 w-3" /> Correct
+                            </Pill>
+                          )}
+                          {status === "incorrect" && (
+                            <Pill tone="amber">
+                              <MessageCircle className="h-3 w-3" /> Socratic Session Active
+                            </Pill>
+                          )}
+                          {!status && <Pill tone="slate">Not attempted</Pill>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+              )}
+            </div>
           )}
         </>
       )}
