@@ -1,18 +1,26 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlmodel import select
+from sqlmodel import select, SQLModel
 from app.database import engine, async_session_maker
+from app.config import settings
+import app.models  # Ensure all models register on SQLModel.metadata
 from app.models import Tier
 from app.routers import auth_router, workspaces_router, assignments_router, socratic_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup actions: pre-populate default subscription tiers if none exist
+    # Startup actions: auto-create database tables on fresh setup/Supabase
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(SQLModel.metadata.create_all)
+        print("Database schema synchronized successfully.")
+    except Exception as e:
+        print(f"Warning: Database table auto-creation failed: {e}")
+
+    # Pre-populate default subscription tiers if none exist
     async with async_session_maker() as session:
         try:
-            # We check if Tiers table exists before selecting to avoid database errors
-            # during migrations or fresh setups
             stmt = select(Tier)
             res = await session.execute(stmt)
             existing_tiers = res.scalars().all()
@@ -27,8 +35,7 @@ async def lifespan(app: FastAPI):
                 await session.commit()
                 print("Default subscription tiers populated successfully.")
         except Exception as e:
-            # Table might not exist yet if migrations haven't run
-            print(f"Skipping tier pre-population during startup check (database tables might not exist yet): {e}")
+            print(f"Skipping tier pre-population check: {e}")
     yield
     # Shutdown actions (if any) go here
 
@@ -51,10 +58,11 @@ async def validation_exception_handler(request, exc):
     )
 
 # CORS configuration
+origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=origins if origins else ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
