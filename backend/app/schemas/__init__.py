@@ -18,6 +18,8 @@ from app.schemas.schemas import (
     SocraticChatStateOut,
     UserUpdate,
     WorkspaceAnalytics,
+    StudentCreditOut,
+    UpdateCreditLimit,
 )
 
 __all__ = [
@@ -40,4 +42,6 @@ __all__ = [
     "SocraticChatStateOut",
     "UserUpdate",
     "WorkspaceAnalytics",
+    "StudentCreditOut",
+    "UpdateCreditLimit",
 ]

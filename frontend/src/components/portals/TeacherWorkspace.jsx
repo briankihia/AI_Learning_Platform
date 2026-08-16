@@ -9,7 +9,12 @@ import {
   ListChecks,
   CheckCircle2,
   AlertCircle,
-  Eye
+  Eye,
+  DollarSign,
+  Coins,
+  RotateCcw,
+  Edit3,
+  CreditCard
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -43,7 +48,41 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedAssignmentFilter, setSelectedAssignmentFilter] = useState("ALL");
 
+  // Student Credit Management State
+  const [studentCredits, setStudentCredits] = useState([]);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [newCreditLimit, setNewCreditLimit] = useState("");
+  const [resetUsageChecked, setResetUsageChecked] = useState(false);
+
   const fileRef = useRef(null);
+
+  const loadStudentCredits = async () => {
+    try {
+      const data = await api.workspaces.getStudentCredits();
+      setStudentCredits(data);
+    } catch (err) {
+      setError("Failed to load student credit details");
+    }
+  };
+
+  const handleUpdateCreditLimit = async (e) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+    try {
+      setError("");
+      await api.workspaces.updateStudentCreditLimit(
+        editingStudent.id,
+        newCreditLimit,
+        resetUsageChecked
+      );
+      setEditingStudent(null);
+      setNewCreditLimit("");
+      setResetUsageChecked(false);
+      loadStudentCredits();
+    } catch (err) {
+      setError(err.message || "Failed to update student credit limit");
+    }
+  };
 
   const loadAnalytics = async (filterId = selectedAssignmentFilter) => {
     try {
@@ -71,7 +110,10 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
   useEffect(() => {
     loadData();
-  }, []);
+    if (tab === "credits") {
+      loadStudentCredits();
+    }
+  }, [tab]);
 
   const handleAddQuestion = () => {
     if (!currentQuestionText || !currentCorrectAnswer) return;
@@ -613,6 +655,174 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                   </Card>
                 </div>
               </div>
+            </div>
+          )}
+
+          {tab === "credits" && (
+            <div className="space-y-6">
+              {/* Header card */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">AI API Credit & Token Manager</h3>
+                  <p className="text-xs text-slate-500 mt-1">Assign real API dollar ($) limits per student, track token consumption, and manage AI usage quotas.</p>
+                </div>
+                <SecondaryButton onClick={loadStudentCredits} className="text-xs">
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Refresh Credits
+                </SecondaryButton>
+              </div>
+
+              {/* Overview Analytics */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Card className="p-4 bg-indigo-50/50 border border-indigo-100">
+                  <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider block">Total Workspace Credit</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    ${studentCredits.reduce((acc, s) => acc + parseFloat(s.credit_limit_usd || 0), 0).toFixed(2)}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Total allocated dollar budget</span>
+                </Card>
+                <Card className="p-4 bg-emerald-50/50 border border-emerald-100">
+                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider block">Total API Spend</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    ${studentCredits.reduce((acc, s) => acc + parseFloat(s.credit_used_usd || 0), 0).toFixed(4)}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Real API consumption in USD</span>
+                </Card>
+                <Card className="p-4 bg-amber-50/50 border border-amber-100">
+                  <span className="text-xs font-bold text-amber-700 uppercase tracking-wider block">Total Tokens Consumed</span>
+                  <span className="text-2xl font-bold text-slate-800 mt-2 block">
+                    {studentCredits.reduce((acc, s) => acc + (s.tokens_used || 0), 0).toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Raw Gemini API tokens</span>
+                </Card>
+              </div>
+
+              {/* Student Credit Roster Table */}
+              <Card className="p-0 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Student API Credit Quotas</span>
+                  <span className="text-[11px] text-slate-400">Gemini 2.5 Flash API Billing ($0.075 / 1M Input, $0.30 / 1M Output)</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100/50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4">Student</th>
+                        <th className="py-3 px-4">Role</th>
+                        <th className="py-3 px-4">Assigned Credit ($)</th>
+                        <th className="py-3 px-4">Used ($)</th>
+                        <th className="py-3 px-4">Tokens Used</th>
+                        <th className="py-3 px-4">Remaining ($)</th>
+                        <th className="py-3 px-4">Usage Bar</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {studentCredits.length === 0 ? (
+                        <tr>
+                          <td colSpan="8" className="text-center py-6 text-slate-400">No students found in workspace.</td>
+                        </tr>
+                      ) : (
+                        studentCredits.map((s) => {
+                          const limit = parseFloat(s.credit_limit_usd || 0);
+                          const used = parseFloat(s.credit_used_usd || 0);
+                          const pct = s.percentage_used || 0;
+                          return (
+                            <tr key={s.id} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="py-3 px-4 font-semibold text-slate-900">{s.email}</td>
+                              <td className="py-3 px-4">
+                                <Pill tone={s.role === "Teacher" ? "indigo" : "slate"}>{s.role}</Pill>
+                              </td>
+                              <td className="py-3 px-4 font-bold text-slate-800">${limit.toFixed(2)}</td>
+                              <td className="py-3 px-4 font-semibold text-slate-600">${used.toFixed(4)}</td>
+                              <td className="py-3 px-4 font-mono text-indigo-600">{s.tokens_used.toLocaleString()}</td>
+                              <td className="py-3 px-4 font-bold text-emerald-600">${parseFloat(s.remaining_credit_usd || 0).toFixed(2)}</td>
+                              <td className="py-3 px-4 w-32">
+                                <div className="space-y-1">
+                                  <div className="flex justify-between text-[10px] text-slate-500 font-semibold">
+                                    <span>{pct}%</span>
+                                  </div>
+                                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${
+                                        pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-emerald-500"
+                                      }`}
+                                      style={{ width: `${Math.min(100, pct)}%` }}
+                                    ></div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <SecondaryButton
+                                  onClick={() => {
+                                    setEditingStudent(s);
+                                    setNewCreditLimit(s.credit_limit_usd.toString());
+                                    setResetUsageChecked(false);
+                                  }}
+                                  className="text-[11px] px-2.5 py-1"
+                                >
+                                  <Edit3 className="h-3 w-3 mr-1" /> Edit Credit
+                                </SecondaryButton>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+
+              {/* Edit Credit Modal */}
+              {editingStudent && (
+                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+                  <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl space-y-4">
+                    <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-sm">Assign Credit Limit</h3>
+                        <p className="text-xs text-slate-400 mt-0.5">{editingStudent.email}</p>
+                      </div>
+                      <Pill tone="indigo">${parseFloat(editingStudent.credit_used_usd).toFixed(4)} spent</Pill>
+                    </div>
+
+                    <form onSubmit={handleUpdateCreditLimit} className="space-y-4">
+                      <div>
+                        <label className="text-xs font-semibold text-slate-600 mb-1 block">New API Dollar Credit Limit ($)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={newCreditLimit}
+                          onChange={(e) => setNewCreditLimit(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                          placeholder="e.g. 100.00"
+                        />
+                        <span className="text-[10px] text-slate-400 mt-1 block">
+                          Assigning $100.00 allows approx. 200,000,000 tokens on Gemini 2.5 Flash.
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <input
+                          type="checkbox"
+                          id="resetUsage"
+                          checked={resetUsageChecked}
+                          onChange={(e) => setResetUsageChecked(e.target.checked)}
+                          className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
+                        />
+                        <label htmlFor="resetUsage" className="text-xs text-slate-700 font-medium cursor-pointer">
+                          Reset student's used dollar spend & tokens to $0.00
+                        </label>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2">
+                        <SecondaryButton type="button" onClick={() => setEditingStudent(null)}>Cancel</SecondaryButton>
+                        <PrimaryButton type="submit">Save Dollar Credit Limit</PrimaryButton>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>

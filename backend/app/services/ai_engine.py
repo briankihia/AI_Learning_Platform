@@ -1,7 +1,23 @@
+from decimal import Decimal
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
 from typing import List, Dict, Any, AsyncGenerator
 from app.config import settings
+
+# Gemini 2.5 Flash Rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
+INPUT_COST_PER_TOKEN = Decimal("0.000000075")
+OUTPUT_COST_PER_TOKEN = Decimal("0.000000300")
+
+def estimate_and_calculate_cost(prompt_text: str, response_text: str) -> tuple[Decimal, int]:
+    """
+    Calculates estimated API cost in USD and raw token count for a request & response pair.
+    """
+    prompt_tokens = max(1, len(prompt_text) // 4)
+    response_tokens = max(1, len(response_text) // 4)
+    total_tokens = prompt_tokens + response_tokens
+    
+    cost_usd = (Decimal(prompt_tokens) * INPUT_COST_PER_TOKEN) + (Decimal(response_tokens) * OUTPUT_COST_PER_TOKEN)
+    return cost_usd, total_tokens
 
 # Configure Gemini Client if a real key is provided
 if settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("mock"):
