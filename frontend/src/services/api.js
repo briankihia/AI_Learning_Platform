@@ -1,4 +1,6 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8005/api/v1";
+const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || "http://localhost:8005/api/v1";
+const cleanBaseUrl = rawBaseUrl.replace(/\/+$/, "");
+const API_BASE_URL = cleanBaseUrl.endsWith("/api/v1") ? cleanBaseUrl : `${cleanBaseUrl}/api/v1`;
 
 const getHeaders = (isMultipart = false) => {
   const token = localStorage.getItem("token");
