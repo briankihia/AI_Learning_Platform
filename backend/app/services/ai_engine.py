@@ -7,6 +7,40 @@ from app.config import settings
 if settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("mock"):
     genai.configure(api_key=settings.GEMINI_API_KEY)
 
+def get_safe_response_text(response: Any) -> str:
+    """
+    Safely extracts text from a Gemini response object or streaming chunk.
+    Handles finish_reason: 1 (STOP) with multi-part content, thought blocks,
+    or empty .text quick accessors.
+    """
+    if not response:
+        return ""
+    try:
+        if hasattr(response, "text") and response.text:
+            return response.text
+    except Exception:
+        pass
+
+    try:
+        if hasattr(response, "candidates") and response.candidates:
+            candidate = response.candidates[0]
+            if hasattr(candidate, "content") and hasattr(candidate.content, "parts"):
+                parts_text = [p.text for p in candidate.content.parts if hasattr(p, "text") and p.text]
+                if parts_text:
+                    return "".join(parts_text)
+    except Exception:
+        pass
+
+    try:
+        if hasattr(response, "parts") and response.parts:
+            parts_text = [p.text for p in response.parts if hasattr(p, "text") and p.text]
+            if parts_text:
+                return "".join(parts_text)
+    except Exception:
+        pass
+
+    return ""
+
 def get_socratic_system_prompt(
     question_text: str,
     correct_answer: str,
@@ -102,7 +136,7 @@ async def stream_socratic_response(
         buffer = ""
         
         async for chunk in response_stream:
-            content = chunk.text
+            content = get_safe_response_text(chunk)
             if content:
                 if not has_checked_thought:
                     buffer += content
@@ -167,7 +201,7 @@ async def evaluate_answer_with_ai(question_text: str, correct_answer: str, stude
     try:
         model = genai.GenerativeModel(settings.GEMINI_MODEL)
         response = await model.generate_content_async(prompt)
-        text = response.text.strip().upper()
+        text = get_safe_response_text(response).strip().upper()
         return "CORRECT" in text and "INCORRECT" not in text
     except Exception:
         # Fallback to string matching
