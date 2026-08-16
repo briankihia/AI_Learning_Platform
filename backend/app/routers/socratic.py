@@ -44,8 +44,12 @@ async def chat_stream(
     res = await session.execute(stmt)
     chat_state = res.scalar_one_or_none()
     
-    if not chat_state:
-        raise HTTPException(status_code=404, detail="Socratic chat state not initialized")
+    # Check if student has remaining API Dollar Credit
+    if current_user.credit_limit_usd is not None and current_user.credit_used_usd >= current_user.credit_limit_usd:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Your AI credit balance of ${float(current_user.credit_limit_usd):.2f} has been fully utilized (${float(current_user.credit_used_usd):.2f} spent). Please contact your teacher to top up your account balance."
+        )
 
     # Update chat state with student's current message
     updated_history = list(chat_state.chat_history)
@@ -57,6 +61,8 @@ async def chat_stream(
     await session.commit()
     
     chat_state_id = chat_state.id
+    user_id = current_user.id
+    user_message = request_in.message
     question_text = question.question_text
     correct_answer = question.correct_answer
     step_by_step_solution = question.step_by_step_solution
@@ -75,17 +81,27 @@ async def chat_stream(
             accumulated_response += chunk
             yield f"data: {chunk}\n\n"
             
-        # Stream completed! Save assistant response to DB using background session bound to request engine
+        # Stream completed! Save assistant response and update token/credit usage to DB
         async with AsyncSession(session.bind) as background_session:
             state = await background_session.get(SocraticChatState, chat_state_id)
-
             if state:
-                # Need to copy list to ensure SQLModel detects mutation
                 updated_history_bg = list(state.chat_history)
                 updated_history_bg.append({"role": "assistant", "content": accumulated_response})
                 state.chat_history = updated_history_bg
                 background_session.add(state)
-                await background_session.commit()
+
+            # Record token and dollar cost usage
+            from app.services.ai_engine import estimate_and_calculate_cost
+            from decimal import Decimal
+            cost_usd, tokens_count = estimate_and_calculate_cost(user_message, accumulated_response)
+            
+            db_user = await background_session.get(User, user_id)
+            if db_user:
+                db_user.credit_used_usd = (db_user.credit_used_usd or Decimal("0")) + Decimal(str(cost_usd))
+                db_user.tokens_used = (db_user.tokens_used or 0) + tokens_count
+                background_session.add(db_user)
+
+            await background_session.commit()
                 
     return StreamingResponse(sse_generator(), media_type="text/event-stream")
 

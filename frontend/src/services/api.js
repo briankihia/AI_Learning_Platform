@@ -203,6 +203,31 @@ export const api = {
       if (!res.ok) throw new Error("Failed to fetch workspace analytics");
       return res.json();
     },
+
+    getStudentCredits: async () => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/student-credits`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to fetch student API credit details");
+      return res.json();
+    },
+
+    updateStudentCreditLimit: async (userId, creditLimitUsd, resetUsage = false) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/users/${userId}/credit-limit`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          credit_limit_usd: parseFloat(creditLimitUsd),
+          reset_usage: resetUsage,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to update student credit limit");
+      }
+      return res.json();
+    },
   },
 
   assignments: {

@@ -39,6 +39,11 @@ class User(SQLModel, table=True):
     role: str = Field(default="WorkspaceStudent")  # SuperAdmin, Teacher, WorkspaceStudent, IndividualStudent
     workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
 
+    # API Credit & Token Tracking
+    credit_limit_usd: Decimal = Field(default=Decimal("10.0000"), max_digits=10, decimal_places=4)
+    credit_used_usd: Decimal = Field(default=Decimal("0.0000"), max_digits=10, decimal_places=4)
+    tokens_used: int = Field(default=0)
+
     workspace: Optional[Workspace] = Relationship(
         back_populates="users",
         sa_relationship_kwargs={"primaryjoin": "User.workspace_id == Workspace.id"}

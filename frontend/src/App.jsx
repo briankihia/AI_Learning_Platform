@@ -28,6 +28,7 @@ const tabsByRole = {
   Teacher: [
     { key: "assignments", label: "Assignments", icon: FileText },
     { key: "submissions", label: "Student Submissions", icon: Users },
+    { key: "credits", label: "AI Credits & Tokens", icon: DollarSign },
   ],
   WorkspaceStudent: [
     { key: "assignment", label: "Active Practice", icon: FileText },

@@ -1,10 +1,43 @@
 from io import BytesIO
 import re
-from typing import List
+from typing import List, Any
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 import google.generativeai as genai
 from app.config import settings
+
+def get_safe_response_text(response: Any) -> str:
+    """
+    Safely extracts text from a Gemini response object.
+    Handles finish_reason: 1 (STOP) with multi-part content or empty .text quick accessors.
+    """
+    if not response:
+        return ""
+    try:
+        if hasattr(response, "text") and response.text:
+            return response.text
+    except Exception:
+        pass
+
+    try:
+        if hasattr(response, "candidates") and response.candidates:
+            candidate = response.candidates[0]
+            if hasattr(candidate, "content") and hasattr(candidate.content, "parts"):
+                parts_text = [p.text for p in candidate.content.parts if hasattr(p, "text") and p.text]
+                if parts_text:
+                    return "".join(parts_text)
+    except Exception:
+        pass
+
+    try:
+        if hasattr(response, "parts") and response.parts:
+            parts_text = [p.text for p in response.parts if hasattr(p, "text") and p.text]
+            if parts_text:
+                return "".join(parts_text)
+    except Exception:
+        pass
+
+    return ""
 
 # Configure Gemini Client if a real key is provided
 if settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("mock"):
@@ -170,7 +203,8 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
         )
         
         response = await model.generate_content_async(prompt)
-        return ExtractedQuestionsList.model_validate_json(response.text)
+        json_text = get_safe_response_text(response)
+        return ExtractedQuestionsList.model_validate_json(json_text)
 
     else:
         # Fallback to parsing full raw text via LLM
@@ -206,4 +240,5 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
         )
 
         response = await model.generate_content_async(prompt)
-        return ExtractedQuestionsList.model_validate_json(response.text)
+        json_text = get_safe_response_text(response)
+        return ExtractedQuestionsList.model_validate_json(json_text)

@@ -9,7 +9,7 @@ from decimal import Decimal
 from app.database import get_session
 from app.models import Workspace, User, Tier, Assignment, Submission, SocraticChatState
 from app.schemas import WorkspaceCreate, WorkspaceOut, TierOut, UserOut, UserUpdate, WorkspaceAnalytics
-from app.core.dependencies import get_current_user, require_role
+from app.core.dependencies import get_current_user, require_role, get_current_workspace
 
 router = APIRouter(prefix="/api/v1/workspaces", tags=["Workspaces"])
 
@@ -58,6 +58,81 @@ async def list_workspaces(
 ):
     result = await session.execute(select(Workspace))
     return result.scalars().all()
+
+from app.schemas import StudentCreditOut, UpdateCreditLimit
+
+@router.get("/student-credits", response_model=List[StudentCreditOut])
+async def get_student_credits(
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    stmt = select(User)
+    if current_user.role != "SuperAdmin":
+        stmt = stmt.where(User.workspace_id == current_user.workspace_id)
+        
+    res = await session.execute(stmt)
+    users = res.scalars().all()
+    
+    credit_list = []
+    for u in users:
+        limit = u.credit_limit_usd or Decimal("10.0000")
+        used = u.credit_used_usd or Decimal("0.0000")
+        remaining = max(Decimal("0.0000"), limit - used)
+        pct = (float(used) / float(limit) * 100.0) if float(limit) > 0 else 0.0
+        
+        credit_list.append(StudentCreditOut(
+            id=u.id,
+            email=u.email,
+            role=u.role,
+            credit_limit_usd=limit,
+            credit_used_usd=used,
+            remaining_credit_usd=remaining,
+            tokens_used=u.tokens_used or 0,
+            percentage_used=round(pct, 2)
+        ))
+    return credit_list
+
+
+@router.put("/users/{user_id}/credit-limit", response_model=StudentCreditOut)
+async def update_student_credit_limit(
+    user_id: uuid.UUID,
+    credit_update: UpdateCreditLimit,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    target_user = await session.get(User, user_id)
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if current_user.role != "SuperAdmin" and target_user.workspace_id != current_user.workspace_id:
+        raise HTTPException(status_code=403, detail="Not authorized to modify user outside your workspace")
+        
+    target_user.credit_limit_usd = credit_update.credit_limit_usd
+    if credit_update.reset_usage:
+        target_user.credit_used_usd = Decimal("0.0000")
+        target_user.tokens_used = 0
+        
+    session.add(target_user)
+    await session.commit()
+    await session.refresh(target_user)
+    
+    limit = target_user.credit_limit_usd or Decimal("10.0000")
+    used = target_user.credit_used_usd or Decimal("0.0000")
+    remaining = max(Decimal("0.0000"), limit - used)
+    pct = (float(used) / float(limit) * 100.0) if float(limit) > 0 else 0.0
+    
+    return StudentCreditOut(
+        id=target_user.id,
+        email=target_user.email,
+        role=target_user.role,
+        credit_limit_usd=limit,
+        credit_used_usd=used,
+        remaining_credit_usd=remaining,
+        tokens_used=target_user.tokens_used or 0,
+        percentage_used=round(pct, 2)
+    )
+
 
 @router.get("/{workspace_id}", response_model=WorkspaceOut)
 async def get_workspace(

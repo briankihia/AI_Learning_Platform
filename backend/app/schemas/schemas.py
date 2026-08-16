@@ -24,9 +24,26 @@ class UserOut(BaseModel):
     email: str
     role: str
     workspace_id: Optional[uuid.UUID]
+    credit_limit_usd: Decimal = Field(default=Decimal("10.0000"))
+    credit_used_usd: Decimal = Field(default=Decimal("0.0000"))
+    tokens_used: int = Field(default=0)
 
     class Config:
         from_attributes = True
+
+class StudentCreditOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    role: str
+    credit_limit_usd: Decimal
+    credit_used_usd: Decimal
+    remaining_credit_usd: Decimal
+    tokens_used: int
+    percentage_used: float
+
+class UpdateCreditLimit(BaseModel):
+    credit_limit_usd: Decimal = Field(..., ge=0, description="New dollar credit limit")
+    reset_usage: bool = Field(default=False, description="Whether to reset credit_used_usd and tokens_used to 0")
 
 class Token(BaseModel):
     access_token: str
