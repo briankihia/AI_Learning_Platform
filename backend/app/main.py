@@ -59,10 +59,13 @@ async def validation_exception_handler(request, exc):
 
 # CORS configuration
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+cors_origins = origins if (origins and "*" not in origins) else ["*"]
+allow_regex = r"https://.*\.vercel\.app" if ("*" in origins or not origins) else None
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
+    allow_origins=cors_origins,
+    allow_origin_regex=allow_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

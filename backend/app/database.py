@@ -22,6 +22,9 @@ elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+as
 connect_args = {}
 if db_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
+else:
+    # Disable statement caching for asyncpg to support PgBouncer / Supabase connection poolers
+    connect_args["statement_cache_size"] = 0
 
 engine = create_async_engine(db_url, connect_args=connect_args, echo=False, future=True)
 
