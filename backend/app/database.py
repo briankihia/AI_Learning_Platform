@@ -11,13 +11,19 @@ from app.config import settings
 # Thread-safe ContextVar to hold current tenant's workspace ID
 current_workspace_id: ContextVar[uuid.UUID | None] = ContextVar("current_workspace_id", default=None)
 
+# Sanitize database URL for SQLAlchemy asyncpg driver (e.g., Render/Supabase default postgres:// or postgresql://)
+db_url = settings.DATABASE_URL
+if db_url.startswith("postgres://"):
+    db_url = db_url.replace("postgres://", "postgresql+asyncpg://", 1)
+elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+asyncpg://"):
+    db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
 # Database Engine (async)
-# Note: For SQLite, we must set check_same_thread=False
 connect_args = {}
-if settings.DATABASE_URL.startswith("sqlite"):
+if db_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
 
-engine = create_async_engine(settings.DATABASE_URL, connect_args=connect_args, echo=False, future=True)
+engine = create_async_engine(db_url, connect_args=connect_args, echo=False, future=True)
 
 # Session Factory
 async_session_maker = sessionmaker(

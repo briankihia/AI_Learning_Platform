@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     LLM_MODEL: str = Field(default="gpt-4o-mini")
     GEMINI_API_KEY: str = Field(default="mock-key-for-testing")
     GEMINI_MODEL: str = Field(default="gemini-2.5-flash")
+    CORS_ORIGINS: str = Field(default="*")
 
     class Config:
         env_file = ".env"
