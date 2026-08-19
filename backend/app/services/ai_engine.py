@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
@@ -7,6 +8,21 @@ from app.config import settings
 # Gemini 2.5 Flash Rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
 INPUT_COST_PER_TOKEN = Decimal("0.000000075")
 OUTPUT_COST_PER_TOKEN = Decimal("0.000000300")
+
+THOUGHT_REGEX = re.compile(r"<?thought\s*>.*?</thought\s*>", re.DOTALL | re.IGNORECASE)
+UNCLOSED_THOUGHT_REGEX = re.compile(r"^\s*<?thought\s*>.*", re.DOTALL | re.IGNORECASE)
+
+def strip_thought_blocks(text: str) -> str:
+    """
+    Strips out <thought>...</thought> or thought>...</thought> blocks from response text.
+    Also handles unclosed thought blocks if the response was cut off.
+    """
+    if not text:
+        return ""
+    cleaned = THOUGHT_REGEX.sub("", text)
+    cleaned = UNCLOSED_THOUGHT_REGEX.sub("", cleaned)
+    return cleaned.strip()
+
 
 def estimate_and_calculate_cost(prompt_text: str, response_text: str) -> tuple[Decimal, int]:
     """
@@ -148,36 +164,43 @@ async def stream_socratic_response(
         )
         
         in_thought = False
-        has_checked_thought = False
         buffer = ""
         
         async for chunk in response_stream:
             content = get_safe_response_text(chunk)
-            if content:
-                if not has_checked_thought:
-                    buffer += content
-                    if "<thought>" in buffer:
+            if not content:
+                continue
+            buffer += content
+            
+            while buffer:
+                if not in_thought:
+                    match_open = re.search(r"<?thought\s*>", buffer, re.IGNORECASE)
+                    if match_open:
+                        start_idx = match_open.start()
+                        if start_idx > 0:
+                            yield buffer[:start_idx]
+                        buffer = buffer[match_open.end():]
                         in_thought = True
-                        has_checked_thought = True
-                        if "</thought>" in buffer:
-                            parts = buffer.split("</thought>", 1)
-                            yield parts[1]
-                            buffer = ""
-                            in_thought = False
-                    elif len(buffer) > 20:
-                        yield buffer
-                        buffer = ""
-                        has_checked_thought = True
-                else:
-                    if in_thought:
-                        buffer += content
-                        if "</thought>" in buffer:
-                            parts = buffer.split("</thought>", 1)
-                            yield parts[1]
-                            buffer = ""
-                            in_thought = False
                     else:
-                        yield content
+                        partial_match = re.search(r"(<|<?[tT][hH]?[oO]?[uU]?[gG]?[hH]?[tT]?>?)$", buffer)
+                        if partial_match:
+                            hold_len = len(partial_match.group(1))
+                            safe_to_yield = buffer[:-hold_len]
+                            buffer = buffer[-hold_len:]
+                            if safe_to_yield:
+                                yield safe_to_yield
+                            break
+                        else:
+                            yield buffer
+                            buffer = ""
+                
+                if in_thought:
+                    match_close = re.search(r"</thought\s*>", buffer, re.IGNORECASE)
+                    if match_close:
+                        buffer = buffer[match_close.end():].lstrip("\r\n")
+                        in_thought = False
+                    else:
+                        break
                         
         if buffer and not in_thought:
             yield buffer

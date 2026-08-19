@@ -10,7 +10,7 @@ from app.database import get_session, async_session_maker
 from app.models import SocraticChatState, Submission, Question, Assignment, User, Workspace
 from app.schemas import SocraticChatRequest, SocraticChatStateOut
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
-from app.services.ai_engine import stream_socratic_response
+from app.services.ai_engine import stream_socratic_response, strip_thought_blocks
 
 router = APIRouter(prefix="/api/v1/socratic", tags=["Socratic AI Tutor"])
 
@@ -85,8 +85,9 @@ async def chat_stream(
         async with AsyncSession(session.bind) as background_session:
             state = await background_session.get(SocraticChatState, chat_state_id)
             if state:
+                clean_response = strip_thought_blocks(accumulated_response)
                 updated_history_bg = list(state.chat_history)
-                updated_history_bg.append({"role": "assistant", "content": accumulated_response})
+                updated_history_bg.append({"role": "assistant", "content": clean_response})
                 state.chat_history = updated_history_bg
                 background_session.add(state)
 
