@@ -14,7 +14,8 @@ import {
   Coins,
   RotateCcw,
   Edit3,
-  CreditCard
+  CreditCard,
+  Sparkles
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -31,6 +32,12 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [loading, setLoading] = useState(false);
 
   // Form states
+  const [creationMode, setCreationMode] = useState("AI"); // 'AI' | 'PDF' | 'MANUAL'
+  const [topic, setTopic] = useState("");
+  const [gradeLevel, setGradeLevel] = useState("High School");
+  const [difficulty, setDifficulty] = useState("Medium");
+  const [numQuestions, setNumQuestions] = useState(3);
+
   const [title, setTitle] = useState("");
   const [feedbackMode, setFeedbackMode] = useState("INSTANT_SOCRATIC");
   const [aiRigor, setAiRigor] = useState("COACHING");
@@ -42,6 +49,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [currentSteps, setCurrentSteps] = useState("");
   
   const [showCreateForm, setShowCreateForm] = useState(false);
+
   const [selectedAssignment, setSelectedAssignment] = useState(null);
   const [selectedSubmissionChat, setSelectedSubmissionChat] = useState(null);
   const [analytics, setAnalytics] = useState(null);
@@ -136,17 +144,41 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
   const handleCreateAssignment = async (e) => {
     e.preventDefault();
-    if (!title) return;
     setLoading(true);
     setError("");
 
     try {
-      if (file) {
-        // PDF Upload background task
+      if (creationMode === "AI") {
+        if (!topic) {
+          setError("Please enter a topic or subject prompt.");
+          setLoading(false);
+          return;
+        }
+        await api.assignments.generate(
+          topic,
+          title || `${topic} (${gradeLevel})`,
+          gradeLevel,
+          difficulty,
+          numQuestions,
+          feedbackMode,
+          aiRigor,
+          questionType
+        );
+        setTopic("");
+      } else if (creationMode === "PDF" && file) {
+        if (!title) {
+          setError("Please enter an assignment title.");
+          setLoading(false);
+          return;
+        }
         await api.assignments.uploadPdf(title, file, feedbackMode, aiRigor, questionType);
         setFile(null);
       } else {
-        // Manual assignment creation
+        if (!title) {
+          setError("Please enter an assignment title.");
+          setLoading(false);
+          return;
+        }
         await api.assignments.create(title, feedbackMode, aiRigor, true, questions);
         setQuestions([]);
       }
@@ -159,6 +191,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
       setLoading(false);
     }
   };
+
 
   const viewAssignmentDetails = async (id) => {
     try {
@@ -180,16 +213,16 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900 tracking-tight">
+          <h1 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
             Teacher Workspace
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1">
             Manage assignments, configure Socratic AI rigor, and track student understanding.
           </p>
         </div>
-        <PrimaryButton onClick={() => setShowCreateForm(!showCreateForm)}>
+        <PrimaryButton onClick={() => setShowCreateForm(!showCreateForm)} className="w-full sm:w-auto">
           {showCreateForm ? "View Assignments" : "Create Assignment"}
         </PrimaryButton>
       </div>
@@ -202,16 +235,59 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
       )}
 
       {showCreateForm ? (
-        <Card className="p-6">
-          <h2 className="text-base font-semibold text-slate-950 mb-4">Create New Assignment</h2>
+        <Card className="p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <h2 className="text-base font-semibold text-slate-950">Create New Assignment</h2>
+            
+            {/* Mode selection tabs */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg text-xs font-medium w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setCreationMode("AI")}
+                className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md transition-all ${
+                  creationMode === "AI"
+                    ? "bg-white text-indigo-600 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-500" /> AI Generator
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreationMode("PDF")}
+                className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md transition-all ${
+                  creationMode === "PDF"
+                    ? "bg-white text-indigo-600 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <FileUp className="w-3.5 h-3.5 text-indigo-500" /> PDF Upload
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreationMode("MANUAL")}
+                className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md transition-all ${
+                  creationMode === "MANUAL"
+                    ? "bg-white text-indigo-600 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5 text-indigo-500" /> Manual Setup
+              </button>
+            </div>
+          </div>
+
+
           <form onSubmit={handleCreateAssignment} className="space-y-4">
             <div className="grid sm:grid-cols-3 gap-4">
               <div className="sm:col-span-1">
-                <label className="text-xs font-semibold text-slate-500 mb-1.5 block">Assignment Title</label>
+                <label className="text-xs font-semibold text-slate-500 mb-1.5 block">
+                  Assignment Title {creationMode === "AI" && "(Optional)"}
+                </label>
                 <input
                   type="text"
-                  required
-                  placeholder="e.g. Calculus Derivatives Quiz"
+                  required={creationMode !== "AI"}
+                  placeholder={creationMode === "AI" ? "Auto-generated if empty" : "e.g. Calculus Derivatives Quiz"}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
@@ -242,15 +318,81 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
               </div>
             </div>
 
+            {/* Creation Mode Specific Configuration */}
             <div className="border-t border-slate-100 pt-4">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-3">
-                Question Configuration Source
-              </span>
-              <div className="grid sm:grid-cols-2 gap-6">
-                {/* PDF parser source */}
-                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-                  <span className="text-xs font-bold text-slate-700 block mb-1">Option A: PDF Structured Auto-Extraction</span>
-                  <p className="text-[11px] text-slate-400 mb-3">Upload your worksheet PDF and the Socratic AI will auto-extract the questions & solutions.</p>
+              {creationMode === "AI" && (
+                <div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-4 space-y-4">
+                  <div className="flex items-center gap-2 text-indigo-700 font-semibold text-xs uppercase tracking-wider">
+                    <Sparkles className="w-4 h-4" /> AI Assignment Prompt Generator
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="text-xs font-semibold text-slate-600 mb-1 block">Topic / Subject Prompt</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Quadratic Factoring, Newton's Laws of Motion, Photosynthesis"
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 mb-1 block">Target Grade Level</label>
+                      <select
+                        value={gradeLevel}
+                        onChange={(e) => setGradeLevel(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                      >
+                        <option value="Middle School">Middle School (Grades 6-8)</option>
+                        <option value="High School">High School (Grades 9-12)</option>
+                        <option value="AP/IB Level">AP / IB Advanced Level</option>
+                        <option value="College/University">College / University</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 mb-1 block">Difficulty Level</label>
+                      <select
+                        value={difficulty}
+                        onChange={(e) => setDifficulty(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                      >
+                        <option value="Easy">Easy (Foundational)</option>
+                        <option value="Medium">Medium (Balanced)</option>
+                        <option value="Hard">Hard (Challenging)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 mb-1 block">Number of Questions ({numQuestions})</label>
+                      <input
+                        type="range"
+                        min="1"
+                        max="10"
+                        value={numQuestions}
+                        onChange={(e) => setNumQuestions(e.target.value)}
+                        className="w-full h-2 bg-indigo-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 mb-1 block">Question Format</label>
+                      <select
+                        value={questionType}
+                        onChange={(e) => setQuestionType(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                      >
+                        <option value="AUTO">Auto-Detect / Math Problem</option>
+                        <option value="OPEN_ENDED">Open-Ended Reasoning</option>
+                        <option value="MULTIPLE_CHOICE">Multiple Choice Options</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {creationMode === "PDF" && (
+                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
+                  <span className="text-xs font-bold text-slate-700 block mb-1">PDF Structured Auto-Extraction</span>
+                  <p className="text-[11px] text-slate-400 mb-3">Upload your worksheet PDF and the Socratic AI will auto-extract questions & solutions.</p>
                   
                   <div
                     onClick={() => fileRef.current?.click()}
@@ -269,7 +411,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                     </span>
                   </div>
 
-                  <div className="mt-3">
+                  <div>
                     <label className="text-[10px] font-semibold text-slate-500 mb-1 block uppercase tracking-wider">Extraction Mode</label>
                     <select
                       value={questionType}
@@ -282,11 +424,11 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                     </select>
                   </div>
                 </div>
+              )}
 
-                {/* Manual source */}
-                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-                  <span className="text-xs font-bold text-slate-700 block mb-3">Option B: Manual Question Creation</span>
-                  
+              {creationMode === "MANUAL" && (
+                <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
+                  <span className="text-xs font-bold text-slate-700 block mb-2">Manual Question Creation</span>
                   <div className="space-y-3">
                     <div>
                       <input
@@ -318,18 +460,25 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                     </SecondaryButton>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <SecondaryButton type="button" onClick={() => setShowCreateForm(false)}>Cancel</SecondaryButton>
               <PrimaryButton type="submit" disabled={loading}>
-                {file ? "Upload & Auto-Parse PDF" : "Publish Assignment"}
+                {loading
+                  ? "Processing..."
+                  : creationMode === "AI"
+                  ? "Generate Assignment with AI"
+                  : creationMode === "PDF"
+                  ? "Upload & Parse PDF"
+                  : "Publish Assignment"}
               </PrimaryButton>
             </div>
           </form>
         </Card>
       ) : (
+
         <>
           {tab === "assignments" && (
             <div className="grid md:grid-cols-3 gap-6">
@@ -488,17 +637,17 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                 </Card>
               </div>
 
-              <div className="grid md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
                 {/* Student Practice Roster */}
-                <div className="md:col-span-2 space-y-6">
-                  <Card className="p-5">
+                <div className="lg:col-span-2 space-y-4 sm:space-y-6">
+                  <Card className="p-4 sm:p-5">
                     <h3 className="font-semibold text-slate-900 text-sm mb-4">Student Progress & Accuracy Roster</h3>
                     
                     {!analytics?.student_progress?.length ? (
                       <p className="text-center py-8 text-xs text-slate-400">No student activity logged in this workspace yet.</p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs">
+                        <table className="w-full text-left border-collapse text-xs min-w-[480px]">
                           <thead>
                             <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider">
                               <th className="pb-2.5">Student Email</th>
@@ -547,18 +696,18 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
                   {/* Strengths & Weaknesses Panel */}
                   {selectedStudent && (
-                    <Card className="p-5 border border-indigo-100 bg-indigo-50/5">
-                      <div className="flex items-center justify-between mb-3.5">
+                    <Card className="p-4 sm:p-5 border border-indigo-100 bg-indigo-50/5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3.5">
                         <div>
                           <h3 className="font-semibold text-slate-900 text-sm">Concept Diagnosis: {selectedStudent.student_email}</h3>
                           <p className="text-[10px] text-slate-400">Analysis of topic performance based on attempts</p>
                         </div>
-                        <SecondaryButton onClick={() => setSelectedStudent(null)} className="px-2 py-1 text-[10px]">Clear</SecondaryButton>
+                        <SecondaryButton onClick={() => setSelectedStudent(null)} className="px-2.5 py-1 text-[10px] self-start sm:self-auto">Clear</SecondaryButton>
                       </div>
 
-                      <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                         <div className="p-3 bg-emerald-50/30 border border-emerald-100 rounded-xl">
-                          <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide block mb-2">Strengths (Correct on First Try)</span>
+                          <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide block mb-1.5">Strengths (Correct on First Try)</span>
                           {selectedStudent.correct_questions > 0 ? (
                             <p className="text-xs text-slate-600">Demonstrates strong conceptual understanding and accuracy in **{selectedStudent.correct_questions}** questions.</p>
                           ) : (
@@ -566,7 +715,7 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                           )}
                         </div>
                         <div className="p-3 bg-red-50/30 border border-red-100 rounded-xl">
-                          <span className="text-[11px] font-bold text-red-700 uppercase tracking-wide block mb-2">Weaknesses (Needed AI Help / Retry)</span>
+                          <span className="text-[11px] font-bold text-red-700 uppercase tracking-wide block mb-1.5">Weaknesses (Needed AI Help / Retry)</span>
                           {selectedStudent.submitted_questions - selectedStudent.correct_questions > 0 ? (
                             <p className="text-xs text-slate-600">Encountered difficulties or required AI Socratic support on **{selectedStudent.submitted_questions - selectedStudent.correct_questions}** questions.</p>
                           ) : (
@@ -578,71 +727,88 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                   )}
                 </div>
 
-                <div className="md:col-span-1 space-y-6">
-                  {/* Most Failed Questions */}
+                <div className="lg:col-span-1 space-y-4 sm:space-y-6">
+                  {/* Topic Weaknesses (Most Failed) */}
                   <Card className="p-4">
-                    <h3 className="font-semibold text-slate-900 text-sm mb-3">Topic Weaknesses (Most Failed)</h3>
-                    <p className="text-[10px] text-slate-400 mb-3.5">Questions with the highest classroom failure rates</p>
+                    <div className="mb-3">
+                      <h3 className="font-semibold text-slate-900 text-sm">Topic Weaknesses (Most Failed)</h3>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Questions with the highest classroom failure rates</p>
+                    </div>
                     
                     {!analytics?.most_failed_questions?.length ? (
                       <p className="text-center py-6 text-xs text-slate-400">No failed questions logged yet.</p>
                     ) : (
-                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      <div className="space-y-2.5 max-h-72 sm:max-h-56 overflow-y-auto pr-0.5">
                         {analytics.most_failed_questions.map((q, idx) => (
-                          <div key={idx} className="p-2.5 bg-slate-50 border border-slate-100 rounded-lg text-xs leading-relaxed">
-                            <div className="flex justify-between items-center mb-1">
-                              <span className="font-bold text-red-600 uppercase tracking-wider text-[9px]">Failed {q.fail_count}x</span>
-                              <span className="text-[9px] text-slate-400 font-semibold font-mono">Key: {q.correct_answer}</span>
+                          <div key={idx} className="p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs leading-relaxed">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                              <span className="font-bold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider">
+                                Failed {q.fail_count}x
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-semibold font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                Key: {q.correct_answer}
+                              </span>
                             </div>
-                            <p className="text-slate-700 font-semibold truncate">{q.question_text}</p>
+                            <p className="text-slate-800 font-medium text-xs break-words">{q.question_text}</p>
                           </div>
                         ))}
                       </div>
                     )}
                   </Card>
 
-                  {/* AI Help Chats Inspector */}
+                  {/* Socratic AI Help Chats Inspector */}
                   <Card className="p-4">
-                    <h3 className="font-semibold text-slate-900 text-sm mb-1.5 flex items-center gap-1.5">
-                      <MessageCircle className="h-4 w-4 text-indigo-600" /> Socratic AI Chat Inspector
-                    </h3>
-                    <p className="text-[10px] text-slate-400 mb-3.5">Click any student session below to load their tutoring chat log.</p>
+                    <div className="mb-3">
+                      <h3 className="font-semibold text-slate-900 text-sm flex items-center gap-1.5">
+                        <MessageCircle className="h-4 w-4 text-indigo-600 shrink-0" /> Socratic AI Chat Inspector
+                      </h3>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Click any student session below to load their tutoring chat log.</p>
+                    </div>
 
                     {!analytics?.ai_help_activity?.length ? (
                       <p className="text-center py-8 text-xs text-slate-400 border border-dashed border-slate-100 rounded-lg bg-slate-50/50">
                         No active AI tutoring conversations yet.
                       </p>
                     ) : (
-                      <div className="space-y-2 max-h-56 overflow-y-auto pr-1 mb-3.5">
+                      <div className="space-y-2 max-h-64 sm:max-h-56 overflow-y-auto pr-0.5 mb-3.5">
                         {analytics.ai_help_activity.map((session, idx) => (
                           <div
                             key={idx}
                             onClick={() => loadSubmissionChatHistory(session.submission_id)}
-                            className="p-2.5 bg-indigo-50/20 hover:bg-indigo-50/60 border border-indigo-100 rounded-lg text-xs cursor-pointer transition-all flex justify-between items-center"
+                            className="p-3 bg-indigo-50/20 hover:bg-indigo-50/60 border border-indigo-100 rounded-xl text-xs cursor-pointer transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                           >
-                            <div className="truncate pr-2">
-                              <span className="font-bold text-slate-700 block truncate">{session.student_email}</span>
-                              <span className="text-[10px] text-slate-400 truncate block font-normal italic">Q: {session.question_text}</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="font-bold text-slate-800 block text-xs truncate">{session.student_email}</span>
+                              <span className="text-[11px] text-slate-500 block font-normal italic mt-0.5 line-clamp-2 sm:line-clamp-1 break-words">
+                                Q: {session.question_text}
+                              </span>
                             </div>
-                            <Pill tone="amber" className="shrink-0 text-[10px]">{session.message_count} msgs</Pill>
+                            <Pill tone="amber" className="shrink-0 text-[10px] self-start sm:self-center">
+                              {session.message_count} msgs
+                            </Pill>
                           </div>
                         ))}
                       </div>
                     )}
 
                     {selectedSubmissionChat && (
-                      <div className="border-t border-slate-100 pt-3.5 mt-3.5 space-y-2.5">
-                        <div className="flex items-center justify-between text-xs mb-2">
-                          <span className="font-bold text-slate-700 uppercase tracking-wide">Transcript Log</span>
-                          <button onClick={() => setSelectedSubmissionChat(null)} className="text-[10px] text-slate-400 font-semibold hover:text-slate-600">Close</button>
+                      <div className="border-t border-slate-100 pt-3 mt-3 space-y-2.5 animate-fade-in">
+                        <div className="flex items-center justify-between text-xs mb-1.5">
+                          <span className="font-bold text-slate-700 uppercase tracking-wide text-[11px]">Transcript Log</span>
+                          <button
+                            onClick={() => setSelectedSubmissionChat(null)}
+                            className="text-[11px] text-slate-500 font-semibold hover:text-slate-700 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+                          >
+                            Close
+                          </button>
                         </div>
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-[220px] overflow-y-auto space-y-3">
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-[280px] sm:max-h-[220px] overflow-y-auto space-y-2.5">
                           {selectedSubmissionChat.chat_history.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                              <div className={`max-w-[90%] rounded-2xl px-3 py-1.5 text-[11px] leading-relaxed ${
+                              <div className={`max-w-[95%] sm:max-w-[90%] rounded-2xl px-3 py-2 text-xs leading-relaxed ${
                                 msg.role === "user"
                                   ? "bg-indigo-600 text-white rounded-br-sm"
-                                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm"
+                                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm shadow-xs"
                               }`}>
                                 <span className="font-bold block text-[9px] opacity-75 uppercase tracking-wide mb-0.5">{msg.role}</span>
                                 <MarkdownRenderer content={msg.content} />

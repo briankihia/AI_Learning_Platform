@@ -11,9 +11,9 @@ export const SubTabs = ({ tabs, active, onChange }) => {
             <button
               key={t.key}
               onClick={() => onChange(t.key)}
-              className={`relative flex items-center gap-1.5 pb-3 pt-1 text-sm font-medium whitespace-nowrap transition-colors duration-200 ${
+              className={`relative flex items-center gap-1.5 pb-3 pt-1 text-sm font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer ${
                 isActive
-                  ? "text-indigo-700"
+                  ? "text-blue-600"
                   : "text-slate-500 hover:text-slate-800"
               }`}
             >
@@ -21,7 +21,7 @@ export const SubTabs = ({ tabs, active, onChange }) => {
               {t.label}
               <span
                 className={`absolute left-0 right-0 -bottom-px h-[2px] rounded-full transition-all duration-200 ${
-                  isActive ? "bg-indigo-600" : "bg-transparent"
+                  isActive ? "bg-blue-600" : "bg-transparent"
                 }`}
               />
             </button>
@@ -31,3 +31,4 @@ export const SubTabs = ({ tabs, active, onChange }) => {
     </div>
   );
 };
+

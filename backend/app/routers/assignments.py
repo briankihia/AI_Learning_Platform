@@ -8,13 +8,20 @@ from app.database import get_session, async_session_maker
 from app.models import Assignment, Question, Submission, SocraticChatState, User, Workspace, Tier
 from app.schemas import (
     AssignmentCreate,
+    AssignmentGenerateRequest,
     AssignmentOut,
     AssignmentDetailOut,
     SubmissionCreate,
     SubmissionOut,
+    ScratchpadRecognizeRequest,
 )
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
-from app.services.parser import extract_text_from_pdf, parse_questions_from_text
+from app.services.parser import (
+    extract_text_from_pdf,
+    parse_questions_from_text,
+    generate_assignment_from_prompt,
+    recognize_handwritten_math,
+)
 
 router = APIRouter(prefix="/api/v1/assignments", tags=["Assignments"])
 
@@ -108,6 +115,68 @@ async def create_assignment(
         await session.refresh(db_assignment)
 
     return db_assignment
+
+@router.post("/generate", response_model=AssignmentDetailOut, status_code=status.HTTP_201_CREATED)
+async def generate_assignment(
+    gen_in: AssignmentGenerateRequest,
+    current_user: User = Depends(require_role(["Teacher", "IndividualStudent"])),
+    session: AsyncSession = Depends(get_session)
+):
+
+    """
+    Generates a new assignment automatically based on a prompt topic, grade level, and difficulty.
+    """
+    workspace_id = await ensure_user_workspace(current_user, session)
+    
+    generated_data = await generate_assignment_from_prompt(
+        topic=gen_in.topic,
+        grade_level=gen_in.grade_level,
+        difficulty=gen_in.difficulty,
+        num_questions=gen_in.num_questions,
+        question_type=gen_in.question_type
+    )
+
+    assignment_title = gen_in.title or f"{gen_in.topic} ({gen_in.grade_level})"
+    
+    db_assignment = Assignment(
+        title=assignment_title,
+        workspace_id=workspace_id,
+        creator_id=current_user.id,
+        feedback_mode=gen_in.feedback_mode,
+        ai_rigor=gen_in.ai_rigor,
+        is_published=True
+    )
+    session.add(db_assignment)
+    await session.commit()
+    await session.refresh(db_assignment)
+
+    db_questions = []
+    for q in generated_data.questions:
+        db_q = Question(
+            assignment_id=db_assignment.id,
+            question_text=q.question_text,
+            correct_answer=q.correct_answer,
+            step_by_step_solution=q.steps
+        )
+        session.add(db_q)
+        db_questions.append(db_q)
+
+    await session.commit()
+    await session.refresh(db_assignment)
+
+    # Return full assignment detail output
+    return AssignmentDetailOut(
+        id=db_assignment.id,
+        title=db_assignment.title,
+        workspace_id=db_assignment.workspace_id,
+        creator_id=db_assignment.creator_id,
+        feedback_mode=db_assignment.feedback_mode,
+        ai_rigor=db_assignment.ai_rigor,
+        is_published=db_assignment.is_published,
+        questions=db_questions,
+        submissions=[]
+    )
+
 
 @router.get("", response_model=List[AssignmentOut])
 async def list_assignments(
@@ -503,3 +572,20 @@ async def submit_answer(
             await session.commit()
 
     return db_submission
+
+@router.post("/scratchpad/recognize-math")
+async def recognize_scratchpad_math(
+    req: ScratchpadRecognizeRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Takes base64 image data from the digital scratchpad canvas and converts
+    handwritten mathematical doodles/steps into clean LaTeX/math text.
+    """
+    if not req.image_base64:
+        raise HTTPException(status_code=400, detail="Image data cannot be empty.")
+    
+    result = await recognize_handwritten_math(req.image_base64)
+    return result
+

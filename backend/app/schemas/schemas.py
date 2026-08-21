@@ -98,6 +98,17 @@ class AssignmentCreate(BaseModel):
     is_published: bool = False
     questions: Optional[List[QuestionCreate]] = None
 
+class AssignmentGenerateRequest(BaseModel):
+    topic: str = Field(..., description="Topic or subject for the assignment (e.g. Quadratic Equations, Newton's Laws)")
+    title: Optional[str] = Field(default=None, description="Optional custom title for the generated assignment")
+    grade_level: str = Field(default="High School", description="Grade level (e.g. Middle School, High School, College)")
+    difficulty: str = Field(default="Medium", description="Difficulty level (Easy, Medium, Hard)")
+    num_questions: int = Field(default=3, ge=1, le=10, description="Number of questions to generate (1-10)")
+    feedback_mode: str = Field(default="INSTANT_SOCRATIC", description="INSTANT_SOCRATIC or EXAM_MODE")
+    ai_rigor: str = Field(default="COACHING", description="STRICT, COACHING, or LENIENT")
+    question_type: str = Field(default="AUTO", description="AUTO, OPEN_ENDED, or MULTIPLE_CHOICE")
+
+
 class AssignmentOut(BaseModel):
     id: uuid.UUID
     title: str
@@ -163,4 +174,7 @@ class WorkspaceAnalytics(BaseModel):
     accuracy_rate: float
     socratic_conversations: int
     total_chat_messages: int
+
+class ScratchpadRecognizeRequest(BaseModel):
+    image_base64: str = Field(..., description="Base64 encoded data URI or raw base64 of the canvas image")
 

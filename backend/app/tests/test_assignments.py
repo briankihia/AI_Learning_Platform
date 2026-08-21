@@ -230,3 +230,34 @@ async def test_teacher_dashboard_analytics_and_locking(client: AsyncClient, db_s
     assert len(anal_data["most_failed_questions"]) == 1
     assert anal_data["most_failed_questions"][0]["question_id"] == q1_id
     assert anal_data["most_failed_questions"][0]["fail_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ai_assignment_generation(client: AsyncClient):
+    teacher_token = await create_test_user(client, "aigenerator_teacher@school.com", "Teacher")
+
+    # Generate assignment via AI prompt
+    res = await client.post(
+        "/api/v1/assignments/generate",
+        json={
+            "topic": "Quadratic Equations",
+            "title": "Quadratic Factoring Practice",
+            "grade_level": "High School",
+            "difficulty": "Medium",
+            "num_questions": 3,
+            "feedback_mode": "INSTANT_SOCRATIC",
+            "ai_rigor": "COACHING",
+            "question_type": "AUTO"
+        },
+        headers={"Authorization": f"Bearer {teacher_token}"}
+    )
+
+    assert res.status_code == 201
+    data = res.json()
+    assert data["title"] == "Quadratic Factoring Practice"
+    assert len(data["questions"]) == 3
+    for q in data["questions"]:
+        assert q["question_text"] != ""
+        assert q["correct_answer"] != ""
+        assert len(q["step_by_step_solution"]) >= 1
+

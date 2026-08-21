@@ -242,3 +242,115 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         return ExtractedQuestionsList.model_validate_json(json_text)
+
+async def generate_assignment_from_prompt(
+    topic: str,
+    grade_level: str = "High School",
+    difficulty: str = "Medium",
+    num_questions: int = 3,
+    question_type: str = "AUTO"
+) -> ExtractedQuestionsList:
+    """
+    Generates a structured educational assignment with questions, correct answers,
+    and step-by-step Socratic solution steps based on user parameters.
+    """
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        mock_questions = []
+        for i in range(1, num_questions + 1):
+            mock_questions.append(
+                ExtractedQuestion(
+                    question_text=f"[{topic} - Q{i}] Solve: {i}x + {i*2} = {i*10}",
+                    correct_answer=str(8),
+                    steps=[
+                        f"Step 1: Subtract {i*2} from both sides to isolate term: {i}x = {i*8}",
+                        f"Step 2: Divide both sides by {i} to solve for x: x = 8"
+                    ]
+                )
+            )
+        return ExtractedQuestionsList(questions=mock_questions)
+
+    model = genai.GenerativeModel(
+        model_name=settings.GEMINI_MODEL,
+        generation_config={
+            "response_mime_type": "application/json",
+            "response_schema": ExtractedQuestionsList,
+            "temperature": 0.4
+        }
+    )
+
+    prompt = (
+        f"You are an expert curriculum author creating high-quality educational assignments.\n"
+        f"Generate exactly {num_questions} original questions on the topic '{topic}'.\n"
+        f"Target Audience/Grade Level: {grade_level}\n"
+        f"Difficulty Level: {difficulty}\n"
+        f"Question Format: {question_type}\n\n"
+        f"Requirements for each question:\n"
+        f"1. Clear, precise question statement (include units or math notation where appropriate).\n"
+        f"2. Exact final correct answer.\n"
+        f"3. Comprehensive, 2-4 step chronological solution guide to facilitate Socratic tutoring.\n"
+    )
+
+    response = await model.generate_content_async(prompt)
+    json_text = get_safe_response_text(response)
+    return ExtractedQuestionsList.model_validate_json(json_text)
+
+async def recognize_handwritten_math(image_base64_or_data_url: str) -> dict:
+    """
+    Transcribes handwritten mathematical notes, drawings, or equations from a canvas
+    into clean, formatted LaTeX / text for student problem-solving.
+    """
+    import base64
+
+    # Strip data URL prefix if present
+    data = image_base64_or_data_url
+    if "," in data:
+        data = data.split(",", 1)[1]
+
+    try:
+        image_bytes = base64.b64decode(data)
+    except Exception as e:
+        return {"latex": "", "text": f"Invalid image encoding: {e}", "success": False}
+
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        return {
+            "latex": "3x^2 + 5 = 17",
+            "text": "3x^2 + 5 = 17",
+            "success": True
+        }
+
+    try:
+        model = genai.GenerativeModel(model_name=settings.GEMINI_MODEL)
+        prompt = (
+            "You are an expert mathematical handwriting recognition engine.\n"
+            "Examine this handwritten canvas image and transcribe the mathematical formulas, "
+            "numbers, expressions, or reasoning into clean LaTeX and plain text.\n\n"
+            "Rules:\n"
+            "1. Output ONLY the recognized math expression (e.g. `3x + 5 = 20` or `\\frac{a}{b} = \\sqrt{c}`).\n"
+            "2. If multiple lines exist, separate them with standard newlines.\n"
+            "3. Do NOT include markdown code fences (like ```), markdown conversational filler, or commentary.\n"
+            "4. If no legible math or text is found, output: [Empty scratchpad]."
+        )
+
+        image_part = {
+            "mime_type": "image/png",
+            "data": image_bytes
+        }
+
+        response = await model.generate_content_async([prompt, image_part])
+        transcription = get_safe_response_text(response).strip()
+        transcription = transcription.strip("`").replace("latex\n", "").strip()
+
+        return {
+            "latex": transcription,
+            "text": transcription,
+            "success": True
+        }
+    except Exception as e:
+        print(f"Error in recognize_handwritten_math: {e}")
+        return {
+            "latex": "",
+            "text": f"Error recognizing math: {str(e)}",
+            "success": False
+        }
+
+

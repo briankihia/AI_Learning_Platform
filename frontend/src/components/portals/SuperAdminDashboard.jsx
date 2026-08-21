@@ -202,10 +202,10 @@ export const SuperAdminDashboard = ({ tab }) => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900 tracking-tight">
+        <h1 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
           Super Admin Dashboard
         </h1>
-        <p className="text-sm text-slate-500 mt-1">
+        <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1">
           Platform-wide oversight across every school and subscription tier on SocraticMind.
         </p>
       </div>
@@ -217,9 +217,8 @@ export const SuperAdminDashboard = ({ tab }) => {
         </div>
       )}
 
-
       {tab === "overview" && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <KpiCard
             icon={Building2}
             label="Total Workspaces"

@@ -265,6 +265,43 @@ export const api = {
       return res.json();
     },
 
+    generate: async (topic, title, gradeLevel = "High School", difficulty = "Medium", numQuestions = 3, feedbackMode = "INSTANT_SOCRATIC", aiRigor = "COACHING", questionType = "AUTO") => {
+      const res = await fetch(`${API_BASE_URL}/assignments/generate`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          topic,
+          title,
+          grade_level: gradeLevel,
+          difficulty,
+          num_questions: parseInt(numQuestions, 10),
+          feedback_mode: feedbackMode,
+          ai_rigor: aiRigor,
+          question_type: questionType,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to generate AI assignment");
+      }
+      return res.json();
+    },
+
+    recognizeScratchpad: async (imageBase64) => {
+      const res = await fetch(`${API_BASE_URL}/assignments/scratchpad/recognize-math`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ image_base64: imageBase64 }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to recognize handwriting from scratchpad");
+      }
+      return res.json();
+    },
+
+
+
     uploadPdf: async (title, file, feedbackMode = "INSTANT_SOCRATIC", aiRigor = "COACHING", questionType = "AUTO") => {
       const formData = new FormData();
       formData.append("file", file);

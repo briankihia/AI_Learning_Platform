@@ -10,7 +10,8 @@ import {
   ArrowRight,
   MessageCircle,
   AlertCircle,
-  Terminal
+  Terminal,
+  Edit2
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -19,6 +20,9 @@ import { PrimaryButton, SecondaryButton } from "../ui/Button";
 import { api } from "../../services/api";
 import { CodePlayground } from "../ui/CodePlayground";
 import { MarkdownRenderer } from "../ui/MarkdownRenderer";
+import { ScratchpadCanvas } from "../ui/ScratchpadCanvas";
+import { MathToolbar } from "../ui/MathToolbar";
+
 
 function SocraticChat({ submissionId, onCorrectAttempt }) {
   const [messages, setMessages] = useState([]);
@@ -85,33 +89,33 @@ function SocraticChat({ submissionId, onCorrectAttempt }) {
   };
 
   return (
-    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+    <div className="mt-4 rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 shadow-sm">
       <div className="flex items-center gap-2 mb-3">
-        <div className="h-6 w-6 rounded-full bg-amber-500 flex items-center justify-center">
+        <div className="h-6 w-6 rounded-full bg-indigo-600 flex items-center justify-center">
           <Sparkles className="h-3.5 w-3.5 text-white" />
         </div>
-        <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
+        <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider">
           Socratic AI Tutor
         </span>
       </div>
 
       {error && (
-        <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-lg mb-3 flex items-center gap-1.5">
+        <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-xl mb-3 flex items-center gap-1.5">
           <AlertCircle className="h-3.5 w-3.5" /> {error}
         </div>
       )}
 
-      <div className="space-y-2.5 mb-3 max-h-64 overflow-y-auto pr-1">
+      <div className="space-y-3 mb-3 max-h-72 overflow-y-auto pr-1">
         {messages.map((m, i) => (
           <div
             key={i}
             className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
           >
             <div
-              className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+              className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 m.role === "user"
-                  ? "bg-indigo-600 text-white rounded-br-sm"
-                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm"
+                  ? "bg-indigo-600 text-white rounded-br-xs"
+                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-xs shadow-xs"
               }`}
             >
               <MarkdownRenderer content={m.content} />
@@ -129,19 +133,25 @@ function SocraticChat({ submissionId, onCorrectAttempt }) {
             disabled={loading}
             onKeyDown={(e) => e.key === "Enter" && handleSend(input)}
             placeholder={loading ? "Tutor is streaming guidance..." : "Type your reasoning or answer correction..."}
-            className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200"
+            className="flex-1 rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 transition-all duration-200 text-slate-900 placeholder:text-slate-400"
           />
           <button
             onClick={() => handleSend(input)}
             disabled={loading || !input.trim()}
-            className="rounded-xl bg-indigo-600 text-white p-2.5 hover:bg-indigo-700 transition-all duration-200 disabled:opacity-50"
+            className="rounded-xl bg-indigo-600 text-white p-2.5 hover:bg-indigo-700 transition-all duration-200 disabled:opacity-50 cursor-pointer"
           >
             <Send className="h-4 w-4" />
           </button>
         </div>
+        <MathToolbar
+          currentInput={input}
+          onInsertSymbol={(sym) => setInput((prev) => prev + sym)}
+        />
+
       </div>
     </div>
   );
+
 }
 
 export const StudentPortal = ({ tab, onChangeTab }) => {
@@ -162,6 +172,8 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPlayground, setShowPlayground] = useState(false);
+  const [showScratchpad, setShowScratchpad] = useState(false);
+
 
   const loadProgressSummary = async () => {
     try {
@@ -281,21 +293,21 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
         </div>
       ) : (
         <>
-          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 pb-4 gap-3">
             <div>
               <button
                 onClick={() => setActiveAssignment(null)}
-                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-2"
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-1.5"
               >
                 <ArrowLeft className="h-3 w-3" /> Back to Assignment List
               </button>
-              <h1 className="text-lg font-semibold text-slate-900">{activeAssignment.title}</h1>
-              <p className="text-xs text-slate-500 mt-1">
+              <h1 className="text-base sm:text-lg font-semibold text-slate-900">{activeAssignment.title}</h1>
+              <p className="text-xs text-slate-500 mt-0.5">
                 Active practice · {questions.length} questions
               </p>
             </div>
             
-            <div className="w-48">
+            <div className="w-full sm:w-48">
               <div className="flex justify-between items-center text-xs text-slate-500 mb-1 font-medium">
                 <span>Progress</span>
                 <span>{progress}%</span>
@@ -320,21 +332,33 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
             <div className={`grid grid-cols-1 ${showPlayground ? "lg:grid-cols-12" : "max-w-3xl mx-auto"} gap-6 transition-all duration-300`}>
               {/* Question Left Pane */}
               <div className={`${showPlayground ? "lg:col-span-7" : "w-full"} space-y-4`}>
-                <Card className="p-6">
-                  <div className="flex items-center justify-between mb-4">
+                <Card className="p-4 sm:p-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-4">
                     <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
                     
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      <button
+                        onClick={() => setShowScratchpad(!showScratchpad)}
+                        className={`text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg border flex items-center gap-1.5 transition-all duration-200 ${
+                          showScratchpad
+                            ? "bg-blue-50 border-blue-200 text-blue-700 shadow-sm"
+                            : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                        <span>{showScratchpad ? "Hide Scratchpad" : "Digital Scratchpad"}</span>
+                      </button>
+
                       <button
                         onClick={() => setShowPlayground(!showPlayground)}
-                        className={`text-xs font-semibold px-3 py-1.5 rounded-lg border flex items-center gap-1.5 transition-all duration-200 ${
+                        className={`text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg border flex items-center gap-1.5 transition-all duration-200 ${
                           showPlayground
                             ? "bg-indigo-50 border-indigo-200 text-indigo-700 shadow-sm"
                             : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
                         }`}
                       >
                         <Terminal className="h-3.5 w-3.5" />
-                        <span>{showPlayground ? "Close Sandbox" : "Open Code Sandbox"}</span>
+                        <span>{showPlayground ? "Close Sandbox" : "Code Sandbox"}</span>
                       </button>
 
                       {submissions[activeQuestion.id] === "correct" && (
@@ -350,9 +374,18 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                     </div>
                   </div>
 
-                  <p className="text-base font-semibold text-slate-800 mb-6">{activeQuestion.question_text}</p>
+                  {/* Digital Scratchpad Canvas */}
+                  <ScratchpadCanvas
+                    isOpen={showScratchpad}
+                    onClose={() => setShowScratchpad(false)}
+                    onInsertAnswer={(val) =>
+                      setAnswers((a) => ({ ...a, [activeQuestion.id]: val }))
+                    }
+                  />
+
+                  <p className="text-sm sm:text-base font-semibold text-slate-800 mb-5 leading-relaxed">{activeQuestion.question_text}</p>
                   
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       value={answers[activeQuestion.id] || ""}
                       onChange={(e) =>
@@ -363,11 +396,21 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                       className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300 transition-all duration-200 disabled:bg-slate-50"
                     />
                     {!submissions[activeQuestion.id] && (
-                      <PrimaryButton onClick={() => handleSubmitAnswer(currentIdx)}>
+                      <PrimaryButton onClick={() => handleSubmitAnswer(currentIdx)} className="w-full sm:w-auto">
                         Submit Answer
                       </PrimaryButton>
                     )}
                   </div>
+
+                  {!submissions[activeQuestion.id] && (
+                    <MathToolbar
+                      currentInput={answers[activeQuestion.id] || ""}
+                      onInsertSymbol={(sym) =>
+                        setAnswers((a) => ({ ...a, [activeQuestion.id]: (a[activeQuestion.id] || "") + sym }))
+                      }
+                    />
+                  )}
+
 
                   {submissions[activeQuestion.id] === "incorrect" && activeSubmissionId[activeQuestion.id] && (
                     <SocraticChat
@@ -398,10 +441,11 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                   )}
                 </Card>
 
-                <div className="flex justify-between mt-4">
+                <div className="flex justify-between items-center mt-4 gap-3">
                   <SecondaryButton
                     onClick={() => setCurrentIdx((c) => Math.max(0, c - 1))}
                     disabled={currentIdx === 0}
+                    className="flex-1 sm:flex-initial"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" /> Previous
                   </SecondaryButton>
@@ -410,6 +454,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                       setCurrentIdx((c) => Math.min(questions.length - 1, c + 1))
                     }
                     disabled={currentIdx === questions.length - 1}
+                    className="flex-1 sm:flex-initial"
                   >
                     Next <ArrowRight className="h-3.5 w-3.5" />
                   </SecondaryButton>

@@ -9,6 +9,7 @@ from app.schemas.schemas import (
     QuestionCreate,
     QuestionOut,
     AssignmentCreate,
+    AssignmentGenerateRequest,
     AssignmentOut,
     AssignmentDetailOut,
     SubmissionCreate,
@@ -20,6 +21,7 @@ from app.schemas.schemas import (
     WorkspaceAnalytics,
     StudentCreditOut,
     UpdateCreditLimit,
+    ScratchpadRecognizeRequest,
 )
 
 __all__ = [
@@ -33,6 +35,7 @@ __all__ = [
     "QuestionCreate",
     "QuestionOut",
     "AssignmentCreate",
+    "AssignmentGenerateRequest",
     "AssignmentOut",
     "AssignmentDetailOut",
     "SubmissionCreate",
@@ -44,4 +47,6 @@ __all__ = [
     "WorkspaceAnalytics",
     "StudentCreditOut",
     "UpdateCreditLimit",
+    "ScratchpadRecognizeRequest",
 ]
+
