@@ -134,35 +134,6 @@ async def update_student_credit_limit(
     )
 
 
-@router.get("/{workspace_id}", response_model=WorkspaceOut)
-async def get_workspace(
-    workspace_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session)
-):
-    workspace = await session.get(Workspace, workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-    return workspace
-
-@router.put("/{workspace_id}/status", response_model=WorkspaceOut)
-async def update_workspace_status(
-    workspace_id: uuid.UUID,
-    status: str,  # Active, Suspended
-    current_user: User = Depends(require_role(["SuperAdmin"])),
-    session: AsyncSession = Depends(get_session)
-):
-    if status not in ["Active", "Suspended"]:
-        raise HTTPException(status_code=400, detail="Invalid workspace status")
-    workspace = await session.get(Workspace, workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-    workspace.status = status
-    session.add(workspace)
-    await session.commit()
-    await session.refresh(workspace)
-    return workspace
-
 # Subscription Tiers Endpoints
 @router.post("/tiers", response_model=TierOut, status_code=status.HTTP_201_CREATED)
 async def create_tier(
@@ -265,6 +236,36 @@ async def get_workspaces_analytics(
             total_chat_messages=total_chat_messages
         ))
     return analytics
+
+
+@router.get("/{workspace_id}", response_model=WorkspaceOut)
+async def get_workspace(
+    workspace_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    workspace = await session.get(Workspace, workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return workspace
+
+@router.put("/{workspace_id}/status", response_model=WorkspaceOut)
+async def update_workspace_status(
+    workspace_id: uuid.UUID,
+    status: str,  # Active, Suspended
+    current_user: User = Depends(require_role(["SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    if status not in ["Active", "Suspended"]:
+        raise HTTPException(status_code=400, detail="Invalid workspace status")
+    workspace = await session.get(Workspace, workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    workspace.status = status
+    session.add(workspace)
+    await session.commit()
+    await session.refresh(workspace)
+    return workspace
 
 
 @router.get("/{workspace_id}/users", response_model=List[UserOut])
