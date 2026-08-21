@@ -24,7 +24,10 @@ import {
   ChevronRight,
   HelpCircle,
   X,
-  Radio
+  Radio,
+  UserPlus,
+  Mail,
+  Key
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -34,6 +37,16 @@ import { api } from "../../services/api";
 import { MarkdownRenderer } from "../ui/MarkdownRenderer";
 
 export const TeacherWorkspace = ({ tab, onChangeTab }) => {
+
+  // Student Enrollment State (Resend Email Dispatch)
+  const [showEnrollModal, setShowEnrollModal] = useState(false);
+  const [enrollMode, setEnrollMode] = useState("single"); // 'single' | 'bulk'
+  const [enrollEmail, setEnrollEmail] = useState("");
+  const [enrollPassword, setEnrollPassword] = useState("");
+  const [enrollBulkText, setEnrollBulkText] = useState("");
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollResult, setEnrollResult] = useState(null);
+  const [enrollError, setEnrollError] = useState("");
 
   const [assignments, setAssignments] = useState([]);
   const [submissions, setSubmissions] = useState([]);
@@ -108,6 +121,51 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
       loadStudentCredits();
     } catch (err) {
       setError(err.message || "Failed to update student credit limit");
+    }
+  };
+
+  const handleEnrollStudent = async (e) => {
+    e.preventDefault();
+    setEnrolling(true);
+    setEnrollError("");
+    setEnrollResult(null);
+
+    try {
+      if (enrollMode === "single") {
+        if (!enrollEmail || !enrollEmail.includes("@")) {
+          setEnrollError("Please provide a valid student email address");
+          setEnrolling(false);
+          return;
+        }
+        const res = await api.workspaces.inviteStudent(enrollEmail.trim(), enrollPassword.trim() || null);
+        setEnrollResult(res);
+        setEnrollEmail("");
+        setEnrollPassword("");
+      } else {
+        const rawEmails = enrollBulkText
+          .split(/[\n,]+/)
+          .map((e) => e.trim())
+          .filter((e) => e.length > 0 && e.includes("@"));
+
+        if (rawEmails.length === 0) {
+          setEnrollError("Please enter at least one valid student email");
+          setEnrolling(false);
+          return;
+        }
+        const res = await api.workspaces.bulkInviteStudents(rawEmails);
+        setEnrollResult({
+          status: "bulk_complete",
+          results: res,
+          message: `Successfully processed ${res.length} student invitations! Welcome emails sent via Resend.`
+        });
+        setEnrollBulkText("");
+      }
+      await loadAnalytics(selectedAssignmentFilter);
+      loadStudentCredits();
+    } catch (err) {
+      setEnrollError(err.message || "Failed to enroll student");
+    } finally {
+      setEnrolling(false);
     }
   };
 
@@ -892,7 +950,22 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
               {/* Student Practice Roster Table */}
               <Card className="p-4 sm:p-5">
-                <h3 className="font-semibold text-slate-900 text-sm mb-4">Class Roster & Accuracy Diagnostics</h3>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="font-semibold text-slate-900 text-sm">Class Roster & Accuracy Diagnostics</h3>
+                    <p className="text-[11px] text-slate-500">Enrolled students in your classroom workspace</p>
+                  </div>
+                  <PrimaryButton
+                    onClick={() => {
+                      setShowEnrollModal(true);
+                      setEnrollResult(null);
+                      setEnrollError("");
+                    }}
+                    className="text-xs py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 self-start sm:self-auto"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> + Enroll Student
+                  </PrimaryButton>
+                </div>
                 
                 {!analytics?.student_progress?.length ? (
                   <p className="text-center py-8 text-xs text-slate-400">No student activity logged in this workspace yet.</p>
@@ -1380,6 +1453,169 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                         <PrimaryButton type="submit">Save Dollar Credit Limit</PrimaryButton>
                       </div>
                     </form>
+                  </div>
+                </div>
+              )}
+
+              {/* Enroll Student Modal (Resend Automated Email Dispatch) */}
+              {showEnrollModal && (
+                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+                  <div className="bg-white rounded-2xl p-6 max-w-lg w-full shadow-2xl space-y-4 animate-scale-up">
+                    <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-8 w-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                          <UserPlus className="h-4.5 w-4.5" />
+                        </div>
+                        <div>
+                          <h3 className="font-bold text-slate-900 text-sm">Enroll Student to Classroom</h3>
+                          <p className="text-[11px] text-slate-500">Student will belong to your workspace & receive login credentials via email</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setShowEnrollModal(false);
+                          setEnrollResult(null);
+                          setEnrollError("");
+                        }}
+                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Resend Integration Notification */}
+                    <div className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl text-xs text-indigo-900 flex items-center gap-2">
+                      <Mail className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>An automated welcome email with login credentials will be dispatched via <strong>Resend</strong>.</span>
+                    </div>
+
+                    {enrollError && (
+                      <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{enrollError}</span>
+                      </div>
+                    )}
+
+                    {enrollResult ? (
+                      <div className="space-y-4">
+                        <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl space-y-2">
+                          <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
+                            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                            <span>{enrollResult.message || "Student Enrolled Successfully!"}</span>
+                          </div>
+
+                          {enrollResult.temporary_password && (
+                            <div className="mt-2 p-3 bg-white border border-emerald-200 rounded-lg text-xs space-y-1">
+                              <span className="font-bold text-slate-500 uppercase tracking-wider text-[10px] block">Generated Credentials:</span>
+                              <p className="text-slate-700"><strong>Email:</strong> {enrollResult.email}</p>
+                              <p className="text-slate-700"><strong>Temporary Password:</strong> <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-indigo-600 font-bold">{enrollResult.temporary_password}</code></p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-2">
+                          <PrimaryButton
+                            onClick={() => {
+                              setShowEnrollModal(false);
+                              setEnrollResult(null);
+                            }}
+                            className="text-xs"
+                          >
+                            Done
+                          </PrimaryButton>
+                        </div>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleEnrollStudent} className="space-y-4">
+                        {/* Mode Selector */}
+                        <div className="flex rounded-xl bg-slate-100 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setEnrollMode("single")}
+                            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                              enrollMode === "single" ? "bg-white text-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                            }`}
+                          >
+                            Single Student
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEnrollMode("bulk")}
+                            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                              enrollMode === "bulk" ? "bg-white text-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                            }`}
+                          >
+                            Bulk Paste / CSV
+                          </button>
+                        </div>
+
+                        {enrollMode === "single" ? (
+                          <div className="space-y-3">
+                            <div>
+                              <label className="text-xs font-semibold text-slate-700 block mb-1">Student Email Address</label>
+                              <input
+                                type="email"
+                                required
+                                value={enrollEmail}
+                                onChange={(e) => setEnrollEmail(e.target.value)}
+                                placeholder="e.g. student@school.org"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                                Temporary Password <span className="font-normal text-slate-400">(Optional — auto-generated if left blank)</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={enrollPassword}
+                                onChange={(e) => setEnrollPassword(e.target.value)}
+                                placeholder="Leave blank to auto-generate"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 block mb-1">Student Emails (One per line or comma-separated)</label>
+                            <textarea
+                              rows={4}
+                              required
+                              value={enrollBulkText}
+                              onChange={(e) => setEnrollBulkText(e.target.value)}
+                              placeholder="alex@school.org&#10;sarah@school.org&#10;david@school.org"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500 font-mono"
+                            />
+                            <span className="text-[10px] text-slate-400 mt-1 block">
+                              Each student will be enrolled in your classroom and emailed unique login credentials.
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                          <SecondaryButton
+                            type="button"
+                            onClick={() => setShowEnrollModal(false)}
+                            className="text-xs"
+                          >
+                            Cancel
+                          </SecondaryButton>
+                          <PrimaryButton
+                            type="submit"
+                            disabled={enrolling}
+                            className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5"
+                          >
+                            {enrolling ? (
+                              <span>Enrolling & Sending Email...</span>
+                            ) : (
+                              <>
+                                <Send className="w-3.5 h-3.5" /> Enroll & Send Credentials
+                              </>
+                            )}
+                          </PrimaryButton>
+                        </div>
+                      </form>
+                    )}
                   </div>
                 </div>
               )}

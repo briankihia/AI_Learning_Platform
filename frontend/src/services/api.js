@@ -84,6 +84,24 @@ export const api = {
       return res.json();
     },
 
+    googleAuth: async (credential, role = "WorkspaceStudent", workspaceId = null) => {
+      const sanitizedWorkspaceId = (workspaceId && typeof workspaceId === "string" && workspaceId.trim() !== "") ? workspaceId : null;
+      const res = await fetch(`${API_BASE_URL}/auth/google`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          credential,
+          role,
+          workspace_id: sanitizedWorkspaceId,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        const formatted = formatApiError(error);
+        throw new Error(formatted || "Google authentication failed");
+      }
+      return res.json();
+    },
 
     getMe: async () => {
       const res = await fetch(`${API_BASE_URL}/auth/me`, {
@@ -225,6 +243,55 @@ export const api = {
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
         throw new Error(error.detail || "Failed to update student credit limit");
+      }
+      return res.json();
+    },
+
+    inviteStudent: async (email, temporaryPassword = null) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/invite-student`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          email,
+          temporary_password: temporaryPassword || null,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to invite student");
+      }
+      return res.json();
+    },
+
+    bulkInviteStudents: async (emails = []) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/bulk-invite-students`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          emails,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to bulk invite students");
+      }
+      return res.json();
+    },
+
+    inviteUser: async (email, role, workspaceId, temporaryPassword = null) => {
+      const res = await fetch(`${API_BASE_URL}/workspaces/invite-user`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          email,
+          role,
+          workspace_id: workspaceId,
+          temporary_password: temporaryPassword || null,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to invite user");
       }
       return res.json();
     },

@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = Field(default="mock-key-for-testing")
     GEMINI_MODEL: str = Field(default="gemini-2.5-flash")
     CORS_ORIGINS: str = Field(default="*")
+    RESEND_API_KEY: str = Field(default="")
+    RESEND_FROM_EMAIL: str = Field(default="SocraticMind <onboarding@resend.dev>")
+    GOOGLE_CLIENT_ID: str = Field(default="")
+    FRONTEND_URL: str = Field(default="http://localhost:5173")
 
     class Config:
         env_file = ".env"

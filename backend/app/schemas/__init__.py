@@ -25,6 +25,11 @@ from app.schemas.schemas import (
     TeacherInterventionRequest,
     StalledStudentAlertOut,
     MisconceptionClusterOut,
+    InviteStudentRequest,
+    BulkInviteStudentRequest,
+    InviteUserRequest,
+    InviteResultOut,
+    GoogleAuthRequest,
 )
 
 __all__ = [
@@ -54,5 +59,10 @@ __all__ = [
     "TeacherInterventionRequest",
     "StalledStudentAlertOut",
     "MisconceptionClusterOut",
+    "InviteStudentRequest",
+    "BulkInviteStudentRequest",
+    "InviteUserRequest",
+    "InviteResultOut",
+    "GoogleAuthRequest",
 ]
 

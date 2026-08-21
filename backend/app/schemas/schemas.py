@@ -203,4 +203,30 @@ class MisconceptionClusterOut(BaseModel):
     root_cause: str
     recommended_remediation: str
 
+# Email Invitation & Google Auth Schemas
+class InviteStudentRequest(BaseModel):
+    email: str = Field(..., description="Student email to invite and enroll")
+    temporary_password: Optional[str] = Field(default=None, description="Optional custom temporary password")
+
+class BulkInviteStudentRequest(BaseModel):
+    emails: List[str] = Field(..., min_length=1, description="List of student emails to invite")
+
+class InviteUserRequest(BaseModel):
+    email: str = Field(..., description="User email to invite")
+    role: str = Field(default="WorkspaceStudent", description="SuperAdmin, Teacher, WorkspaceStudent, IndividualStudent")
+    workspace_id: uuid.UUID = Field(..., description="Target workspace ID")
+    temporary_password: Optional[str] = Field(default=None, description="Optional custom temporary password")
+
+class InviteResultOut(BaseModel):
+    id: Optional[uuid.UUID] = None
+    email: str
+    status: str  # "created", "already_exists", "error"
+    message: str
+    temporary_password: Optional[str] = None
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(..., description="Google ID Token (JWT) from Google One Tap / Sign-In")
+    role: Optional[str] = Field(default="WorkspaceStudent", description="Role to assign if new user is created")
+    workspace_id: Optional[uuid.UUID] = Field(default=None, description="Workspace to attach if new user is created")
+
 

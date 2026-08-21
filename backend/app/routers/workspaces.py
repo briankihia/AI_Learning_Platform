@@ -6,10 +6,27 @@ import uuid
 from pydantic import BaseModel
 from decimal import Decimal
 
+import secrets
+import string
 from app.database import get_session
 from app.models import Workspace, User, Tier, Assignment, Submission, SocraticChatState
-from app.schemas import WorkspaceCreate, WorkspaceOut, TierOut, UserOut, UserUpdate, WorkspaceAnalytics
+from app.schemas import (
+    WorkspaceCreate,
+    WorkspaceOut,
+    TierOut,
+    UserOut,
+    UserUpdate,
+    WorkspaceAnalytics,
+    StudentCreditOut,
+    UpdateCreditLimit,
+    InviteStudentRequest,
+    BulkInviteStudentRequest,
+    InviteUserRequest,
+    InviteResultOut
+)
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
+from app.core.auth import hash_password
+from app.services.email import send_welcome_invitation_email
 
 router = APIRouter(prefix="/api/v1/workspaces", tags=["Workspaces"])
 
@@ -131,6 +148,204 @@ async def update_student_credit_limit(
         remaining_credit_usd=remaining,
         tokens_used=target_user.tokens_used or 0,
         percentage_used=round(pct, 2)
+    )
+
+
+def _generate_temp_password(length: int = 10) -> str:
+    alphabet = string.ascii_letters + string.digits + "!@#$"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+# Student and User Invitation Endpoints (Automated Resend Email Dispatch)
+
+@router.post("/invite-student", response_model=InviteResultOut)
+async def invite_student(
+    invite_in: InviteStudentRequest,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    if not current_user.workspace_id and current_user.role != "SuperAdmin":
+        raise HTTPException(status_code=400, detail="Teacher must be assigned to a workspace to invite students")
+        
+    workspace_id = current_user.workspace_id
+    email_clean = invite_in.email.strip().lower()
+    
+    # Get Workspace details
+    workspace = await session.get(Workspace, workspace_id) if workspace_id else None
+    ws_name = workspace.name if workspace else "Classroom"
+    
+    # Check if user already exists
+    stmt = select(User).where(User.email == email_clean)
+    res = await session.execute(stmt)
+    existing_user = res.scalar_one_or_none()
+    
+    if existing_user:
+        if existing_user.workspace_id == workspace_id:
+            return InviteResultOut(
+                id=existing_user.id,
+                email=email_clean,
+                status="already_exists",
+                message="Student is already registered in this workspace."
+            )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=f"An account with email {email_clean} already belongs to another school/workspace."
+            )
+            
+    temp_pass = invite_in.temporary_password.strip() if invite_in.temporary_password else _generate_temp_password()
+    
+    # Create new student account
+    new_student = User(
+        email=email_clean,
+        hashed_password=hash_password(temp_pass),
+        role="WorkspaceStudent",
+        workspace_id=workspace_id,
+        credit_limit_usd=Decimal("10.0000"),
+        credit_used_usd=Decimal("0.0000"),
+        tokens_used=0
+    )
+    session.add(new_student)
+    await session.commit()
+    await session.refresh(new_student)
+    
+    # Dispatch transactional welcome email via Resend
+    await send_welcome_invitation_email(
+        recipient_email=email_clean,
+        temporary_password=temp_pass,
+        inviter_name=current_user.email,
+        workspace_name=ws_name,
+        role="Student"
+    )
+    
+    return InviteResultOut(
+        id=new_student.id,
+        email=email_clean,
+        status="created",
+        message=f"Student account created and welcome email dispatched to {email_clean}",
+        temporary_password=temp_pass
+    )
+
+
+@router.post("/bulk-invite-students", response_model=List[InviteResultOut])
+async def bulk_invite_students(
+    bulk_in: BulkInviteStudentRequest,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    if not current_user.workspace_id and current_user.role != "SuperAdmin":
+        raise HTTPException(status_code=400, detail="Teacher must have an active workspace to invite students")
+        
+    workspace_id = current_user.workspace_id
+    workspace = await session.get(Workspace, workspace_id) if workspace_id else None
+    ws_name = workspace.name if workspace else "Classroom"
+    
+    results = []
+    for raw_email in bulk_in.emails:
+        email_clean = raw_email.strip().lower()
+        if not email_clean or "@" not in email_clean:
+            continue
+            
+        stmt = select(User).where(User.email == email_clean)
+        res = await session.execute(stmt)
+        existing = res.scalar_one_or_none()
+        
+        if existing:
+            if existing.workspace_id == workspace_id:
+                results.append(InviteResultOut(
+                    id=existing.id,
+                    email=email_clean,
+                    status="already_exists",
+                    message="Student already in workspace"
+                ))
+            else:
+                results.append(InviteResultOut(
+                    id=existing.id,
+                    email=email_clean,
+                    status="error",
+                    message="Account exists in another workspace"
+                ))
+            continue
+            
+        temp_pass = _generate_temp_password()
+        student = User(
+            email=email_clean,
+            hashed_password=hash_password(temp_pass),
+            role="WorkspaceStudent",
+            workspace_id=workspace_id,
+            credit_limit_usd=Decimal("10.0000"),
+            credit_used_usd=Decimal("0.0000"),
+            tokens_used=0
+        )
+        session.add(student)
+        await session.commit()
+        await session.refresh(student)
+        
+        await send_welcome_invitation_email(
+            recipient_email=email_clean,
+            temporary_password=temp_pass,
+            inviter_name=current_user.email,
+            workspace_name=ws_name,
+            role="Student"
+        )
+        
+        results.append(InviteResultOut(
+            id=student.id,
+            email=email_clean,
+            status="created",
+            message="Welcome email sent with login credentials",
+            temporary_password=temp_pass
+        ))
+        
+    return results
+
+
+@router.post("/invite-user", response_model=InviteResultOut)
+async def invite_workspace_user(
+    invite_in: InviteUserRequest,
+    current_user: User = Depends(require_role(["SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    email_clean = invite_in.email.strip().lower()
+    workspace = await session.get(Workspace, invite_in.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    stmt = select(User).where(User.email == email_clean)
+    res = await session.execute(stmt)
+    existing = res.scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=400, detail="User with this email already exists")
+        
+    temp_pass = invite_in.temporary_password.strip() if invite_in.temporary_password else _generate_temp_password()
+    
+    new_user = User(
+        email=email_clean,
+        hashed_password=hash_password(temp_pass),
+        role=invite_in.role,
+        workspace_id=invite_in.workspace_id,
+        credit_limit_usd=Decimal("20.0000") if invite_in.role == "Teacher" else Decimal("10.0000"),
+        credit_used_usd=Decimal("0.0000"),
+        tokens_used=0
+    )
+    session.add(new_user)
+    await session.commit()
+    await session.refresh(new_user)
+    
+    await send_welcome_invitation_email(
+        recipient_email=email_clean,
+        temporary_password=temp_pass,
+        inviter_name="SuperAdmin",
+        workspace_name=workspace.name,
+        role=invite_in.role
+    )
+    
+    return InviteResultOut(
+        id=new_user.id,
+        email=email_clean,
+        status="created",
+        message=f"{invite_in.role} account created and credentials dispatched via email",
+        temporary_password=temp_pass
     )
 
 

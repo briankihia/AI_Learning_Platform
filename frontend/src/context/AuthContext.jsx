@@ -73,6 +73,19 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const googleLogin = async (credential, role = "WorkspaceStudent", workspaceId = null) => {
+    setLoading(true);
+    try {
+      const data = await api.auth.googleAuth(credential, role, workspaceId);
+      localStorage.setItem("token", data.access_token);
+      await fetchUserProfile();
+      return data.user;
+    } catch (err) {
+      setLoading(false);
+      throw err;
+    }
+  };
+
   const logout = () => {
     localStorage.removeItem("token");
     setUser(null);
@@ -87,6 +100,7 @@ export const AuthProvider = ({ children }) => {
         workspaceName,
         login,
         register,
+        googleLogin,
         logout,
         refreshProfile: fetchUserProfile,
       }}
