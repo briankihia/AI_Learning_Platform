@@ -18,7 +18,9 @@ import {
   FolderOpen,
   TrendingUp,
   GraduationCap,
-  X
+  X,
+  Radio,
+  Lightbulb
 } from "lucide-react";
 
 const tabsByRole = {
@@ -29,8 +31,10 @@ const tabsByRole = {
     { key: "tiers", label: "Subscription Tiers", icon: DollarSign },
   ],
   Teacher: [
-    { key: "assignments", label: "Assignments", icon: FileText },
-    { key: "submissions", label: "Student Submissions", icon: Users },
+    { key: "assignments", label: "Assignments & Keys", icon: FileText },
+    { key: "live_monitor", label: "Live Activity & Stalls", icon: Radio },
+    { key: "roster", label: "Student Progress & Roster", icon: Users },
+    { key: "misconceptions", label: "Misconception Insights", icon: Lightbulb },
     { key: "credits", label: "AI Credits & Tokens", icon: DollarSign },
   ],
   WorkspaceStudent: [

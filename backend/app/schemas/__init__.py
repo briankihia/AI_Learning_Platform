@@ -22,6 +22,9 @@ from app.schemas.schemas import (
     StudentCreditOut,
     UpdateCreditLimit,
     ScratchpadRecognizeRequest,
+    TeacherInterventionRequest,
+    StalledStudentAlertOut,
+    MisconceptionClusterOut,
 )
 
 __all__ = [
@@ -48,5 +51,8 @@ __all__ = [
     "StudentCreditOut",
     "UpdateCreditLimit",
     "ScratchpadRecognizeRequest",
+    "TeacherInterventionRequest",
+    "StalledStudentAlertOut",
+    "MisconceptionClusterOut",
 ]
 

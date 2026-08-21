@@ -178,3 +178,29 @@ class WorkspaceAnalytics(BaseModel):
 class ScratchpadRecognizeRequest(BaseModel):
     image_base64: str = Field(..., description="Base64 encoded data URI or raw base64 of the canvas image")
 
+class TeacherInterventionRequest(BaseModel):
+    submission_id: uuid.UUID
+    teacher_message: str = Field(..., min_length=1, description="Teacher hint or guidance note to insert into student Socratic chat")
+
+class StalledStudentAlertOut(BaseModel):
+    student_id: uuid.UUID
+    student_email: str
+    question_id: uuid.UUID
+    question_text: str
+    assignment_id: uuid.UUID
+    assignment_title: str
+    submission_id: uuid.UUID
+    exchange_count: int
+    severity: str  # "HIGH", "MEDIUM", "LOW"
+    last_student_message: str
+
+class MisconceptionClusterOut(BaseModel):
+    id: str
+    misconception_name: str
+    severity: str  # "High", "Medium", "Low"
+    affected_students: List[str]
+    question_text: str
+    root_cause: str
+    recommended_remediation: str
+
+

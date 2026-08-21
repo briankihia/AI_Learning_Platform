@@ -8,7 +8,7 @@ import json
 
 from app.database import get_session, async_session_maker
 from app.models import SocraticChatState, Submission, Question, Assignment, User, Workspace
-from app.schemas import SocraticChatRequest, SocraticChatStateOut
+from app.schemas import SocraticChatRequest, SocraticChatStateOut, TeacherInterventionRequest
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
 from app.services.ai_engine import stream_socratic_response, strip_thought_blocks
 
@@ -121,3 +121,50 @@ async def get_chat_state(
         raise HTTPException(status_code=404, detail="Socratic chat state not found")
         
     return chat_state
+
+@router.post("/teacher-intervention", response_model=SocraticChatStateOut)
+async def teacher_intervention(
+    req: TeacherInterventionRequest,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Allows a teacher or superadmin to send a direct guidance note or hint into
+    a student's active Socratic dialogue session.
+    """
+    submission = await session.get(Submission, req.submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="Submission not found")
+
+    stmt = select(SocraticChatState).where(SocraticChatState.submission_id == submission.id)
+    res = await session.execute(stmt)
+    chat_state = res.scalar_one_or_none()
+
+    if not chat_state:
+        # Create chat state if none exists yet
+        chat_state = SocraticChatState(
+            submission_id=submission.id,
+            chat_history=[
+                {"role": "user", "content": f"My initial attempt: '{submission.submitted_answer}'"}
+            ],
+            active_step_index=0,
+            workspace_id=current_user.workspace_id
+        )
+        session.add(chat_state)
+        await session.commit()
+        await session.refresh(chat_state)
+
+    updated_history = list(chat_state.chat_history)
+    updated_history.append({
+        "role": "teacher",
+        "content": req.teacher_message.strip(),
+        "sender": current_user.email
+    })
+    chat_state.chat_history = updated_history
+    session.add(chat_state)
+    await session.commit()
+    await session.refresh(chat_state)
+
+    return chat_state
+

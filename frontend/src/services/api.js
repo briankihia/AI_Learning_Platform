@@ -348,12 +348,31 @@ export const api = {
       return res.json();
     },
 
+    getMisconceptions: async (assignmentId = null) => {
+      let url = `${API_BASE_URL}/assignments/teacher/misconceptions`;
+      if (assignmentId && assignmentId !== "ALL") {
+        url += `?assignment_id=${encodeURIComponent(assignmentId)}`;
+      }
+      const res = await fetch(url, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load classwide misconceptions");
+      return res.json();
+    },
+
     getStudentProgressSummary: async () => {
       const res = await fetch(`${API_BASE_URL}/assignments/student/progress-summary`, {
         method: "GET",
         headers: getHeaders(),
       });
-      if (!res.ok) throw new Error("Failed to load student progress summary");
+      if (!res.ok) {
+        if (res.status === 401) {
+          console.warn("[API] User session unauthenticated or expired.");
+          return null;
+        }
+        throw new Error("Failed to load student progress summary");
+      }
       return res.json();
     },
   },
@@ -365,6 +384,22 @@ export const api = {
         headers: getHeaders(),
       });
       if (!res.ok) throw new Error("Failed to load chat history");
+      return res.json();
+    },
+
+    sendTeacherIntervention: async (submissionId, teacherMessage) => {
+      const res = await fetch(`${API_BASE_URL}/socratic/teacher-intervention`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          submission_id: submissionId,
+          teacher_message: teacherMessage,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || "Failed to send teacher intervention");
+      }
       return res.json();
     },
 

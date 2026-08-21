@@ -14,6 +14,8 @@ from app.schemas import (
     SubmissionCreate,
     SubmissionOut,
     ScratchpadRecognizeRequest,
+    StalledStudentAlertOut,
+    MisconceptionClusterOut,
 )
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
 from app.services.parser import (
@@ -21,6 +23,7 @@ from app.services.parser import (
     parse_questions_from_text,
     generate_assignment_from_prompt,
     recognize_handwritten_math,
+    synthesize_classwide_misconceptions,
 )
 
 router = APIRouter(prefix="/api/v1/assignments", tags=["Assignments"])
@@ -289,26 +292,139 @@ async def get_teacher_dashboard_analytics(
             })
             
     ai_help_activity = []
+    stalled_students = []
+
     for s in submissions:
         cs = chat_state_map.get(s.id)
-        if cs and len(cs.chat_history) > 1:
-            q = question_map.get(s.question_id)
-            student_user = next((st for st in students if st.id == s.student_id), None)
-            student_email = student_user.email if student_user else "Unknown Student"
-            
+        q = question_map.get(s.question_id)
+        student_user = next((st for st in students if st.id == s.student_id), None)
+        student_email = student_user.email if student_user else "Unknown Student"
+        assign_obj = next((a for a in assignments if a.id == q.assignment_id), None) if q else None
+        assign_title = assign_obj.title if assign_obj else "Class Assignment"
+
+        msg_count = len(cs.chat_history) if cs else 0
+
+        if cs and msg_count > 1:
             ai_help_activity.append({
                 "student_email": student_email,
                 "question_text": q.question_text if q else "Unknown Question",
-                "message_count": len(cs.chat_history),
+                "message_count": msg_count,
                 "submission_id": s.id,
                 "chat_history": cs.chat_history
             })
+
+        # Check if student is STALLED:
+        # Not yet correct AND (has had 3+ chat messages OR multiple retry attempts)
+        if not s.is_correct and (msg_count >= 3 or failed_counts.get(s.question_id, 0) >= 2):
+            severity = "HIGH" if msg_count >= 6 else ("MEDIUM" if msg_count >= 4 else "LOW")
             
+            # Find the last message sent by user in this chat
+            last_msg = ""
+            if cs and cs.chat_history:
+                user_msgs = [m["content"] for m in cs.chat_history if m.get("role") == "user"]
+                if user_msgs:
+                    last_msg = user_msgs[-1]
+            if not last_msg:
+                last_msg = s.submitted_answer or "Initial incorrect attempt"
+
+            stalled_students.append({
+                "student_id": s.student_id,
+                "student_email": student_email,
+                "question_id": s.question_id,
+                "question_text": q.question_text if q else "Question",
+                "assignment_id": q.assignment_id if q else uuid.uuid4(),
+                "assignment_title": assign_title,
+                "submission_id": s.id,
+                "exchange_count": msg_count,
+                "severity": severity,
+                "last_student_message": last_msg
+            })
+
+    # Sort stalled students by severity (HIGH first)
+    severity_order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+    stalled_students.sort(key=lambda item: severity_order.get(item["severity"], 3))
+
     return {
         "student_progress": student_progress,
         "most_failed_questions": most_failed,
-        "ai_help_activity": ai_help_activity
+        "ai_help_activity": ai_help_activity,
+        "stalled_students": stalled_students
     }
+
+@router.get("/teacher/misconceptions", response_model=List[MisconceptionClusterOut])
+async def get_classwide_misconceptions(
+    assignment_id: Optional[uuid.UUID] = None,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Synthesizes classwide misconception clusters by analyzing student failure patterns,
+    incorrect attempts, and Socratic confusion notes across the workspace.
+    """
+    from app.database import current_workspace_id
+    workspace_id = current_workspace_id.get()
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="Workspace context is required")
+
+    stmt = select(User).where(
+        User.workspace_id == workspace_id,
+        User.role.in_(["WorkspaceStudent", "IndividualStudent"])
+    )
+    res = await session.execute(stmt)
+    students = res.scalars().all()
+    student_map = {s.id: s.email for s in students}
+
+    if assignment_id:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id, Assignment.id == assignment_id)
+    else:
+        stmt = select(Assignment).where(Assignment.workspace_id == workspace_id)
+    res = await session.execute(stmt)
+    assignments = res.scalars().all()
+    assignment_ids = [a.id for a in assignments]
+
+    if not assignment_ids:
+        return []
+
+    stmt = select(Question).where(Question.assignment_id.in_(assignment_ids))
+    res = await session.execute(stmt)
+    questions = res.scalars().all()
+    question_map = {q.id: q for q in questions}
+
+    if not questions:
+        return []
+
+    stmt = select(Submission).where(
+        Submission.question_id.in_([q.id for q in questions]),
+        Submission.is_correct == False
+    )
+    res = await session.execute(stmt)
+    failed_submissions = res.scalars().all()
+
+    if not failed_submissions:
+        return []
+
+    # Group failed attempts by question
+    question_failures = {}
+    for s in failed_submissions:
+        q_id = s.question_id
+        if q_id not in question_failures:
+            question_failures[q_id] = {
+                "question_text": question_map[q_id].question_text if q_id in question_map else "Math Question",
+                "correct_answer": question_map[q_id].correct_answer if q_id in question_map else "",
+                "students": [],
+                "submitted_answers": []
+            }
+        student_email = student_map.get(s.student_id, "student@school.org")
+        if student_email not in question_failures[q_id]["students"]:
+            question_failures[q_id]["students"].append(student_email)
+        if s.submitted_answer:
+            question_failures[q_id]["submitted_answers"].append(s.submitted_answer)
+
+    failed_data = list(question_failures.values())
+    clusters = await synthesize_classwide_misconceptions(failed_data)
+    return clusters
+
 
 @router.get("/student/progress-summary")
 async def get_student_progress_summary(

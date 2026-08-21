@@ -15,7 +15,16 @@ import {
   RotateCcw,
   Edit3,
   CreditCard,
-  Sparkles
+  Sparkles,
+  AlertTriangle,
+  Send,
+  Lightbulb,
+  Copy,
+  Check,
+  ChevronRight,
+  HelpCircle,
+  X,
+  Radio
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -28,21 +37,22 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
 
   const [assignments, setAssignments] = useState([]);
   const [submissions, setSubmissions] = useState([]);
-  const [error, setError] = useState("");
+  
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  // Form states
   const [creationMode, setCreationMode] = useState("AI"); // 'AI' | 'PDF' | 'MANUAL'
   const [topic, setTopic] = useState("");
-  const [gradeLevel, setGradeLevel] = useState("High School");
-  const [difficulty, setDifficulty] = useState("Medium");
-  const [numQuestions, setNumQuestions] = useState(3);
-
   const [title, setTitle] = useState("");
   const [feedbackMode, setFeedbackMode] = useState("INSTANT_SOCRATIC");
   const [aiRigor, setAiRigor] = useState("COACHING");
-  const [file, setFile] = useState(null);
+  const [gradeLevel, setGradeLevel] = useState("High School");
+  const [difficulty, setDifficulty] = useState("Medium");
+  const [numQuestions, setNumQuestions] = useState(3);
   const [questionType, setQuestionType] = useState("AUTO");
+  const [isPublished, setIsPublished] = useState(true);
+  const [file, setFile] = useState(null);
+
   const [questions, setQuestions] = useState([]);
   const [currentQuestionText, setCurrentQuestionText] = useState("");
   const [currentCorrectAnswer, setCurrentCorrectAnswer] = useState("");
@@ -55,6 +65,15 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [analytics, setAnalytics] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedAssignmentFilter, setSelectedAssignmentFilter] = useState("ALL");
+
+  // Phase 2: Live Stalled Alerts & Classwide Misconception Analytics State
+  const [misconceptions, setMisconceptions] = useState([]);
+  const [loadingMisconceptions, setLoadingMisconceptions] = useState(false);
+  const [stalledModalStudent, setStalledModalStudent] = useState(null);
+  const [teacherHintText, setTeacherHintText] = useState("");
+  const [sendingHint, setSendingHint] = useState(false);
+  const [hintSuccess, setHintSuccess] = useState("");
+  const [copiedRemediationId, setCopiedRemediationId] = useState(null);
 
   // Student Credit Management State
   const [studentCredits, setStudentCredits] = useState([]);
@@ -92,22 +111,63 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
     }
   };
 
+  const handleSendTeacherHint = async (e) => {
+    e.preventDefault();
+    if (!stalledModalStudent || !teacherHintText.trim()) return;
+    setSendingHint(true);
+    setHintSuccess("");
+    try {
+      await api.socratic.sendTeacherIntervention(
+        stalledModalStudent.submission_id,
+        teacherHintText.trim()
+      );
+      setHintSuccess("Teacher guidance hint delivered directly into student's Socratic dialogue!");
+      setTeacherHintText("");
+      setTimeout(() => {
+        setStalledModalStudent(null);
+        setHintSuccess("");
+      }, 1800);
+      loadAnalytics(selectedAssignmentFilter);
+    } catch (err) {
+      setError(err.message || "Failed to deliver teacher hint");
+    } finally {
+      setSendingHint(false);
+    }
+  };
+
+  const handleCopyRemediation = (id, text) => {
+    navigator.clipboard.writeText(text);
+    setCopiedRemediationId(id);
+    setTimeout(() => setCopiedRemediationId(null), 2000);
+  };
+
   const loadAnalytics = async (filterId = selectedAssignmentFilter) => {
     try {
       const stats = await api.assignments.getTeacherDashboardAnalytics(filterId === "ALL" ? null : filterId);
       setAnalytics(stats);
     } catch (err) {
-      setError("Failed to load analytics");
+      console.warn("Failed to load analytics", err);
     }
   };
 
-  const loadData = async () => {
+  const loadMisconceptionsData = async (filterId = selectedAssignmentFilter) => {
+    try {
+      setLoadingMisconceptions(true);
+      const misc = await api.assignments.getMisconceptions(filterId === "ALL" ? null : filterId);
+      setMisconceptions(misc || []);
+    } catch (err) {
+      console.warn("Failed to load misconceptions", err);
+    } finally {
+      setLoadingMisconceptions(false);
+    }
+  };
+
+  const loadInitialData = async () => {
     setLoading(true);
     setError("");
     try {
       const aList = await api.assignments.list();
       setAssignments(aList);
-      
       await loadAnalytics(selectedAssignmentFilter);
     } catch (err) {
       setError(err.message || "Failed to load data");
@@ -116,10 +176,21 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
     }
   };
 
+  // Initial mount
   useEffect(() => {
-    loadData();
+    loadInitialData();
+  }, []);
+
+  // Smooth, non-blocking tab transition
+  useEffect(() => {
     if (tab === "credits") {
       loadStudentCredits();
+    } else if (tab === "misconceptions") {
+      if (misconceptions.length === 0) {
+        loadMisconceptionsData(selectedAssignmentFilter);
+      }
+    } else if (tab === "live_monitor" || tab === "roster" || tab === "submissions") {
+      loadAnalytics(selectedAssignmentFilter);
     }
   }, [tab]);
 
@@ -581,13 +652,21 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
             </div>
           )}
 
-          {tab === "submissions" && (
+          {/* Tab 2: Live Activity & Stalls */}
+          {tab === "live_monitor" && (
             <div className="space-y-6">
-              {/* Assignment Filter Selector */}
+              {/* Header & Filter */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">Filter Submissions & Analytics</span>
-                  <span className="text-[11px] text-slate-500">Select an assignment to view specific student submission progress and accuracy</span>
+                <div className="flex items-center gap-2.5">
+                  <div className="h-8 w-8 rounded-xl bg-amber-500 text-white flex items-center justify-center animate-pulse shrink-0">
+                    <Radio className="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                      Live Classroom Activity & Stalled Monitor
+                    </h3>
+                    <p className="text-xs text-slate-500">Real-time Socratic dialogues, student confusion points, and direct teacher interventions</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Assignment:</label>
@@ -598,7 +677,181 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                       setSelectedAssignmentFilter(val);
                       loadAnalytics(val);
                     }}
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 min-w-[220px]"
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 min-w-[200px]"
+                  >
+                    <option value="ALL">All Assignments</option>
+                    {assignments.map((a) => (
+                      <option key={a.id} value={a.id}>{a.title}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Live Stalled Students Alert Banner */}
+              {analytics?.stalled_students?.length > 0 ? (
+                <div className="bg-amber-50/90 border-2 border-amber-300/80 rounded-2xl p-4 sm:p-5 shadow-xs animate-fade-in space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
+                      <h3 className="font-bold text-amber-950 text-sm">
+                        🚨 {analytics.stalled_students.length} Student{analytics.stalled_students.length > 1 ? "s" : ""} Stalled in Socratic Dialogue
+                      </h3>
+                    </div>
+                    <span className="text-[11px] font-semibold text-amber-800 bg-amber-200/70 border border-amber-300 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+                      Action Required
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {analytics.stalled_students.map((stalled, idx) => (
+                      <div key={idx} className="bg-white border border-amber-200/80 rounded-xl p-3.5 shadow-xs flex flex-col justify-between gap-3">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="font-bold text-slate-800 text-xs truncate">{stalled.student_email}</span>
+                            <Pill tone={stalled.severity === "HIGH" ? "red" : stalled.severity === "MEDIUM" ? "amber" : "slate"}>
+                              {stalled.severity} RISK · {stalled.exchange_count} msgs
+                            </Pill>
+                          </div>
+                          <p className="text-[11px] font-semibold text-indigo-700 truncate">Worksheet: {stalled.assignment_title}</p>
+                          <p className="text-xs text-slate-700 font-medium line-clamp-2 mt-1">Q: {stalled.question_text}</p>
+                          <div className="mt-2 p-2 bg-slate-50 border border-slate-100 rounded-lg text-[11px] text-slate-600 italic">
+                            <span className="font-bold text-slate-400 block not-italic text-[9px] uppercase tracking-wider">Latest Student Thought:</span>
+                            "{stalled.last_student_message}"
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStalledModalStudent(stalled);
+                              setTeacherHintText(`Here is a hint from your teacher: `);
+                            }}
+                            className="flex-1 text-[11px] py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Send className="w-3 h-3" /> Send Teacher Hint
+                          </button>
+                          <SecondaryButton
+                            onClick={() => loadSubmissionChatHistory(stalled.submission_id)}
+                            className="text-[11px] py-1.5 px-2.5"
+                          >
+                            <Eye className="w-3 h-3" /> Inspect Chat
+                          </SecondaryButton>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-emerald-50/50 border border-emerald-200/80 rounded-2xl p-5 text-center space-y-1.5">
+                  <div className="h-9 w-9 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto mb-1">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <h4 className="font-bold text-emerald-900 text-sm">Classroom Tutoring Running Smoothly</h4>
+                  <p className="text-xs text-emerald-700/80 max-w-md mx-auto">
+                    No students are currently flagged as stalled or stuck in lengthy confusion cycles for this assignment.
+                  </p>
+                </div>
+              )}
+
+              {/* Socratic AI Help Chats Inspector */}
+              <Card className="p-4 sm:p-5">
+                <div className="mb-3.5 flex items-center justify-between">
+                  <div>
+                    <h3 className="font-semibold text-slate-900 text-sm flex items-center gap-1.5">
+                      <MessageCircle className="h-4 w-4 text-indigo-600 shrink-0" /> Socratic AI Dialogue Inspector
+                    </h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Click any active conversation below to view the full student-AI dialogue transcript.</p>
+                  </div>
+                  <span className="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2 py-0.5 rounded-lg">
+                    {analytics?.ai_help_activity?.length || 0} active sessions
+                  </span>
+                </div>
+
+                {!analytics?.ai_help_activity?.length ? (
+                  <p className="text-center py-10 text-xs text-slate-400 border border-dashed border-slate-100 rounded-xl bg-slate-50/50">
+                    No active AI tutoring conversations logged yet for this assignment.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3.5">
+                    {analytics.ai_help_activity.map((session, idx) => (
+                      <div
+                        key={idx}
+                        onClick={() => loadSubmissionChatHistory(session.submission_id)}
+                        className={`p-3 rounded-xl text-xs cursor-pointer transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2 border ${
+                          selectedSubmissionChat?.submission_id === session.submission_id
+                            ? "bg-indigo-50 border-indigo-300 shadow-xs"
+                            : "bg-indigo-50/20 hover:bg-indigo-50/60 border-indigo-100"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-slate-800 block text-xs truncate">{session.student_email}</span>
+                          <span className="text-[11px] text-slate-500 block font-normal italic mt-0.5 line-clamp-2 sm:line-clamp-1 break-words">
+                            Q: {session.question_text}
+                          </span>
+                        </div>
+                        <Pill tone="amber" className="shrink-0 text-[10px] self-start sm:self-center">
+                          {session.message_count} msgs
+                        </Pill>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {selectedSubmissionChat && (
+                  <div className="border-t border-slate-100 pt-3.5 mt-3.5 space-y-2.5 animate-fade-in">
+                    <div className="flex items-center justify-between text-xs mb-1.5">
+                      <span className="font-bold text-slate-700 uppercase tracking-wide text-[11px]">Live Transcript Log</span>
+                      <button
+                        onClick={() => setSelectedSubmissionChat(null)}
+                        className="text-[11px] text-slate-500 font-semibold hover:text-slate-700 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+                      >
+                        Close Transcript
+                      </button>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-[360px] sm:max-h-[300px] overflow-y-auto space-y-2.5">
+                      {selectedSubmissionChat.chat_history.map((msg, idx) => (
+                        <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                          <div className={`max-w-[95%] sm:max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                            msg.role === "user"
+                              ? "bg-indigo-600 text-white rounded-br-sm"
+                              : msg.role === "teacher"
+                              ? "bg-amber-100 text-amber-950 border border-amber-300 rounded-bl-sm font-medium shadow-xs"
+                              : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm shadow-xs"
+                          }`}>
+                            <span className={`font-bold block text-[9px] uppercase tracking-wide mb-0.5 ${msg.role === "teacher" ? "text-amber-800" : "opacity-75"}`}>
+                              {msg.role === "teacher" ? "👨‍🏫 Teacher Guidance" : msg.role}
+                            </span>
+                            <MarkdownRenderer content={msg.content} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {/* Tab 3: Student Progress & Roster (or submissions fallback) */}
+          {(tab === "roster" || tab === "submissions") && (
+            <div className="space-y-6">
+              {/* Assignment Filter Selector */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">Student Progress & Accuracy Roster</span>
+                  <span className="text-[11px] text-slate-500">Monitor completion rates, individual accuracy, and diagnostic attempt history</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Assignment:</label>
+                  <select
+                    value={selectedAssignmentFilter}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedAssignmentFilter(val);
+                      loadAnalytics(val);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 min-w-[200px]"
                   >
                     <option value="ALL">All Assignments Combined</option>
                     {assignments.map((a) => (
@@ -637,189 +890,330 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                 </Card>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-                {/* Student Practice Roster */}
-                <div className="lg:col-span-2 space-y-4 sm:space-y-6">
-                  <Card className="p-4 sm:p-5">
-                    <h3 className="font-semibold text-slate-900 text-sm mb-4">Student Progress & Accuracy Roster</h3>
-                    
-                    {!analytics?.student_progress?.length ? (
-                      <p className="text-center py-8 text-xs text-slate-400">No student activity logged in this workspace yet.</p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs min-w-[480px]">
-                          <thead>
-                            <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider">
-                              <th className="pb-2.5">Student Email</th>
-                              <th className="pb-2.5">Progress</th>
-                              <th className="pb-2.5">Accuracy</th>
-                              <th className="pb-2.5 text-center">AI Chats</th>
-                              <th className="pb-2.5 text-right">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 font-medium">
-                            {analytics.student_progress.map((s) => (
-                              <tr
-                                key={s.student_id}
-                                className={`hover:bg-slate-50/50 cursor-pointer ${
-                                  selectedStudent?.student_id === s.student_id ? "bg-indigo-50/20" : ""
-                                }`}
-                                onClick={() => setSelectedStudent(s)}
-                              >
-                                <td className="py-3 text-slate-800 font-semibold">{s.student_email}</td>
-                                <td className="py-3">
-                                  <div className="flex items-center gap-2">
-                                    <div className="w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden shrink-0">
-                                      <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${s.progress_percentage}%` }} />
-                                    </div>
-                                    <span className="text-[11px] text-slate-600">{s.submitted_questions}/{s.total_questions} ({s.progress_percentage}%)</span>
-                                  </div>
-                                </td>
-                                <td className="py-3">
-                                  <Pill tone={s.accuracy_percentage >= 70 ? "green" : s.accuracy_percentage >= 40 ? "amber" : "red"}>
-                                    {s.accuracy_percentage}%
-                                  </Pill>
-                                </td>
-                                <td className="py-3 text-center text-slate-600 font-semibold">{s.ai_chats_count}</td>
-                                <td className="py-3 text-right">
-                                  <SecondaryButton onClick={(e) => { e.stopPropagation(); setSelectedStudent(s); }} className="px-2 py-1 text-[10px]">
-                                    Review Diagnostic
-                                  </SecondaryButton>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </Card>
+              {/* Student Practice Roster Table */}
+              <Card className="p-4 sm:p-5">
+                <h3 className="font-semibold text-slate-900 text-sm mb-4">Class Roster & Accuracy Diagnostics</h3>
+                
+                {!analytics?.student_progress?.length ? (
+                  <p className="text-center py-8 text-xs text-slate-400">No student activity logged in this workspace yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs min-w-[480px]">
+                      <thead>
+                        <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider">
+                          <th className="pb-2.5">Student Email</th>
+                          <th className="pb-2.5">Progress</th>
+                          <th className="pb-2.5">Accuracy</th>
+                          <th className="pb-2.5 text-center">AI Chats</th>
+                          <th className="pb-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium">
+                        {analytics.student_progress.map((s) => (
+                          <tr
+                            key={s.student_id}
+                            className={`hover:bg-slate-50/50 cursor-pointer ${
+                              selectedStudent?.student_id === s.student_id ? "bg-indigo-50/20" : ""
+                            }`}
+                            onClick={() => setSelectedStudent(s)}
+                          >
+                            <td className="py-3 text-slate-800 font-semibold">{s.student_email}</td>
+                            <td className="py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="w-24 bg-slate-100 h-1.5 rounded-full overflow-hidden shrink-0">
+                                  <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${s.progress_percentage}%` }} />
+                                </div>
+                                <span className="text-[11px] text-slate-600">{s.submitted_questions}/{s.total_questions} ({s.progress_percentage}%)</span>
+                              </div>
+                            </td>
+                            <td className="py-3">
+                              <Pill tone={s.accuracy_percentage >= 70 ? "green" : s.accuracy_percentage >= 40 ? "amber" : "red"}>
+                                {s.accuracy_percentage}%
+                              </Pill>
+                            </td>
+                            <td className="py-3 text-center text-slate-600 font-semibold">{s.ai_chats_count}</td>
+                            <td className="py-3 text-right">
+                              <SecondaryButton onClick={(e) => { e.stopPropagation(); setSelectedStudent(s); }} className="px-2.5 py-1 text-[10px]">
+                                Review Diagnostic
+                              </SecondaryButton>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
 
-                  {/* Strengths & Weaknesses Panel */}
-                  {selectedStudent && (
-                    <Card className="p-4 sm:p-5 border border-indigo-100 bg-indigo-50/5">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3.5">
-                        <div>
-                          <h3 className="font-semibold text-slate-900 text-sm">Concept Diagnosis: {selectedStudent.student_email}</h3>
-                          <p className="text-[10px] text-slate-400">Analysis of topic performance based on attempts</p>
-                        </div>
-                        <SecondaryButton onClick={() => setSelectedStudent(null)} className="px-2.5 py-1 text-[10px] self-start sm:self-auto">Clear</SecondaryButton>
-                      </div>
+              {/* Strengths & Weaknesses Panel */}
+              {selectedStudent && (
+                <Card className="p-4 sm:p-5 border border-indigo-100 bg-indigo-50/5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3.5">
+                    <div>
+                      <h3 className="font-semibold text-slate-900 text-sm">Concept Diagnosis: {selectedStudent.student_email}</h3>
+                      <p className="text-[10px] text-slate-400">Analysis of topic performance based on attempts</p>
+                    </div>
+                    <SecondaryButton onClick={() => setSelectedStudent(null)} className="px-2.5 py-1 text-[10px] self-start sm:self-auto">Clear</SecondaryButton>
+                  </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                        <div className="p-3 bg-emerald-50/30 border border-emerald-100 rounded-xl">
-                          <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide block mb-1.5">Strengths (Correct on First Try)</span>
-                          {selectedStudent.correct_questions > 0 ? (
-                            <p className="text-xs text-slate-600">Demonstrates strong conceptual understanding and accuracy in **{selectedStudent.correct_questions}** questions.</p>
-                          ) : (
-                            <p className="text-xs text-slate-400">No questions answered correct on the first attempt yet.</p>
-                          )}
-                        </div>
-                        <div className="p-3 bg-red-50/30 border border-red-100 rounded-xl">
-                          <span className="text-[11px] font-bold text-red-700 uppercase tracking-wide block mb-1.5">Weaknesses (Needed AI Help / Retry)</span>
-                          {selectedStudent.submitted_questions - selectedStudent.correct_questions > 0 ? (
-                            <p className="text-xs text-slate-600">Encountered difficulties or required AI Socratic support on **{selectedStudent.submitted_questions - selectedStudent.correct_questions}** questions.</p>
-                          ) : (
-                            <p className="text-xs text-slate-400">No struggle points detected yet.</p>
-                          )}
-                        </div>
-                      </div>
-                    </Card>
-                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div className="p-3.5 bg-emerald-50/30 border border-emerald-100 rounded-xl">
+                      <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide block mb-1.5">Strengths (Correct on First Try)</span>
+                      {selectedStudent.correct_questions > 0 ? (
+                        <p className="text-xs text-slate-600">Demonstrates strong conceptual understanding and accuracy in **{selectedStudent.correct_questions}** questions.</p>
+                      ) : (
+                        <p className="text-xs text-slate-400">No questions answered correct on the first attempt yet.</p>
+                      )}
+                    </div>
+                    <div className="p-3.5 bg-red-50/30 border border-red-100 rounded-xl">
+                      <span className="text-[11px] font-bold text-red-700 uppercase tracking-wide block mb-1.5">Weaknesses (Needed AI Help / Retry)</span>
+                      {selectedStudent.submitted_questions - selectedStudent.correct_questions > 0 ? (
+                        <p className="text-xs text-slate-600">Encountered difficulties or required AI Socratic support on **{selectedStudent.submitted_questions - selectedStudent.correct_questions}** questions.</p>
+                      ) : (
+                        <p className="text-xs text-slate-400">No struggle points detected yet.</p>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              )}
+            </div>
+          )}
+
+          {/* Tab 4: Misconception Insights */}
+          {tab === "misconceptions" && (
+            <div className="space-y-6">
+              {/* Header & Filter */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-8 w-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Lightbulb className="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                      Classwide Misconception Clusters & 2-Minute Remediation
+                    </h3>
+                    <p className="text-xs text-slate-500">AI-synthesized conceptual confusion patterns and ready-to-teach whiteboard mini-lessons</p>
+                  </div>
                 </div>
 
-                <div className="lg:col-span-1 space-y-4 sm:space-y-6">
-                  {/* Topic Weaknesses (Most Failed) */}
-                  <Card className="p-4">
-                    <div className="mb-3">
-                      <h3 className="font-semibold text-slate-900 text-sm">Topic Weaknesses (Most Failed)</h3>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Questions with the highest classroom failure rates</p>
-                    </div>
-                    
-                    {!analytics?.most_failed_questions?.length ? (
-                      <p className="text-center py-6 text-xs text-slate-400">No failed questions logged yet.</p>
-                    ) : (
-                      <div className="space-y-2.5 max-h-72 sm:max-h-56 overflow-y-auto pr-0.5">
-                        {analytics.most_failed_questions.map((q, idx) => (
-                          <div key={idx} className="p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs leading-relaxed">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
-                              <span className="font-bold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider">
-                                Failed {q.fail_count}x
-                              </span>
-                              <span className="text-[10px] text-slate-500 font-semibold font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded">
-                                Key: {q.correct_answer}
-                              </span>
-                            </div>
-                            <p className="text-slate-800 font-medium text-xs break-words">{q.question_text}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedAssignmentFilter}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedAssignmentFilter(val);
+                      loadAnalytics(val);
+                      loadMisconceptionsData(val);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 min-w-[200px]"
+                  >
+                    <option value="ALL">All Assignments</option>
+                    {assignments.map((a) => (
+                      <option key={a.id} value={a.id}>{a.title}</option>
+                    ))}
+                  </select>
 
-                  {/* Socratic AI Help Chats Inspector */}
-                  <Card className="p-4">
-                    <div className="mb-3">
-                      <h3 className="font-semibold text-slate-900 text-sm flex items-center gap-1.5">
-                        <MessageCircle className="h-4 w-4 text-indigo-600 shrink-0" /> Socratic AI Chat Inspector
-                      </h3>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Click any student session below to load their tutoring chat log.</p>
-                    </div>
+                  <SecondaryButton
+                    disabled={loadingMisconceptions}
+                    onClick={() => loadMisconceptionsData(selectedAssignmentFilter)}
+                    className="text-xs px-2.5 py-1.5 whitespace-nowrap"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 mr-1 ${loadingMisconceptions ? "animate-spin text-indigo-600" : ""}`} />
+                    {loadingMisconceptions ? "Synthesizing AI..." : "Refresh AI Clusters"}
+                  </SecondaryButton>
+                </div>
+              </div>
 
-                    {!analytics?.ai_help_activity?.length ? (
-                      <p className="text-center py-8 text-xs text-slate-400 border border-dashed border-slate-100 rounded-lg bg-slate-50/50">
-                        No active AI tutoring conversations yet.
-                      </p>
-                    ) : (
-                      <div className="space-y-2 max-h-64 sm:max-h-56 overflow-y-auto pr-0.5 mb-3.5">
-                        {analytics.ai_help_activity.map((session, idx) => (
-                          <div
-                            key={idx}
-                            onClick={() => loadSubmissionChatHistory(session.submission_id)}
-                            className="p-3 bg-indigo-50/20 hover:bg-indigo-50/60 border border-indigo-100 rounded-xl text-xs cursor-pointer transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-bold text-slate-800 block text-xs truncate">{session.student_email}</span>
-                              <span className="text-[11px] text-slate-500 block font-normal italic mt-0.5 line-clamp-2 sm:line-clamp-1 break-words">
-                                Q: {session.question_text}
-                              </span>
-                            </div>
-                            <Pill tone="amber" className="shrink-0 text-[10px] self-start sm:self-center">
-                              {session.message_count} msgs
+              {/* Misconception Clusters */}
+              <Card className="p-5 border border-indigo-100 bg-linear-to-b from-indigo-50/20 to-white">
+                {loadingMisconceptions && misconceptions.length === 0 ? (
+                  <div className="text-center py-12 text-xs text-slate-400">
+                    <div className="h-6 w-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                    Synthesizing diagnostic misconception clusters with AI...
+                  </div>
+                ) : misconceptions.length === 0 ? (
+                  <p className="text-center py-10 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl bg-white">
+                    No high-frequency misconception patterns detected for this assignment yet. As students submit answers, AI will identify collective struggle points.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {misconceptions.map((cluster) => (
+                      <div key={cluster.id} className="bg-white border border-indigo-100 rounded-xl p-4 shadow-xs space-y-3 flex flex-col justify-between">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 text-sm">{cluster.misconception_name}</span>
+                            <Pill tone={cluster.severity === "High" ? "red" : cluster.severity === "Medium" ? "amber" : "indigo"}>
+                              {cluster.severity} Impact
                             </Pill>
                           </div>
-                        ))}
-                      </div>
-                    )}
 
-                    {selectedSubmissionChat && (
-                      <div className="border-t border-slate-100 pt-3 mt-3 space-y-2.5 animate-fade-in">
-                        <div className="flex items-center justify-between text-xs mb-1.5">
-                          <span className="font-bold text-slate-700 uppercase tracking-wide text-[11px]">Transcript Log</span>
-                          <button
-                            onClick={() => setSelectedSubmissionChat(null)}
-                            className="text-[11px] text-slate-500 font-semibold hover:text-slate-700 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
-                          >
-                            Close
-                          </button>
+                          <p className="text-xs text-slate-500 font-normal">
+                            <strong className="text-slate-700">Context:</strong> {cluster.question_text}
+                          </p>
+
+                          <div className="p-2.5 bg-slate-50 border border-slate-100 rounded-lg text-xs text-slate-700 space-y-1">
+                            <span className="font-bold text-slate-500 uppercase tracking-wider text-[10px] block">Root Cause Diagnosis:</span>
+                            <p className="leading-relaxed">{cluster.root_cause}</p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                            <Users className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Affected ({cluster.affected_students.length}): </span>
+                            <span className="font-semibold text-slate-700 truncate max-w-[200px]">
+                              {cluster.affected_students.join(", ")}
+                            </span>
+                          </div>
                         </div>
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-[280px] sm:max-h-[220px] overflow-y-auto space-y-2.5">
-                          {selectedSubmissionChat.chat_history.map((msg, idx) => (
-                            <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                              <div className={`max-w-[95%] sm:max-w-[90%] rounded-2xl px-3 py-2 text-xs leading-relaxed ${
-                                msg.role === "user"
-                                  ? "bg-indigo-600 text-white rounded-br-sm"
-                                  : "bg-white border border-slate-200 text-slate-700 rounded-bl-sm shadow-xs"
-                              }`}>
-                                <span className="font-bold block text-[9px] opacity-75 uppercase tracking-wide mb-0.5">{msg.role}</span>
-                                <MarkdownRenderer content={msg.content} />
-                              </div>
-                            </div>
-                          ))}
+
+                        {/* Actionable 2-Min Remediation Box */}
+                        <div className="p-3 bg-indigo-50/60 border border-indigo-200/80 rounded-xl space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-indigo-900 uppercase tracking-wider flex items-center gap-1">
+                              <Sparkles className="w-3 h-3 text-indigo-600" /> 2-Minute Classroom Remediation
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyRemediation(cluster.id, cluster.recommended_remediation)}
+                              className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-indigo-100 transition-colors cursor-pointer"
+                            >
+                              {copiedRemediationId === cluster.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span className="text-emerald-700">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy Prompt</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-xs text-indigo-950 font-medium leading-relaxed">
+                            {cluster.recommended_remediation}
+                          </p>
                         </div>
                       </div>
-                    )}
-                  </Card>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              {/* Topic Weaknesses (Most Failed Questions) */}
+              <Card className="p-4 sm:p-5">
+                <div className="mb-3">
+                  <h3 className="font-semibold text-slate-900 text-sm">Topic Weaknesses (Most Failed Questions)</h3>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Questions with the highest classroom failure rates across attempts</p>
                 </div>
+                
+                {!analytics?.most_failed_questions?.length ? (
+                  <p className="text-center py-6 text-xs text-slate-400">No failed questions logged yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-0.5">
+                    {analytics.most_failed_questions.map((q, idx) => (
+                      <div key={idx} className="p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs leading-relaxed">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                          <span className="font-bold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider">
+                            Failed {q.fail_count}x
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-semibold font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                            Key: {q.correct_answer}
+                          </span>
+                        </div>
+                        <p className="text-slate-800 font-medium text-xs break-words">{q.question_text}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {/* Teacher Direct Hint Intervention Modal (Global) */}
+          {stalledModalStudent && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-4 animate-scale-up">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-lg bg-amber-500 text-white flex items-center justify-center">
+                      <Send className="h-3.5 w-3.5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-900 text-sm">Send Direct Guidance to Student</h3>
+                      <p className="text-[11px] text-slate-500">Injected immediately into student's live Socratic chat</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setStalledModalStudent(null);
+                      setHintSuccess("");
+                    }}
+                    className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Student:</span>
+                    <span className="font-bold text-slate-800">{stalledModalStudent.student_email}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Worksheet:</span>
+                    <span className="text-indigo-600 font-semibold truncate max-w-[240px]">{stalledModalStudent.assignment_title}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 font-semibold block mb-0.5">Question:</span>
+                    <p className="text-slate-700 bg-white p-2 rounded border border-slate-100 line-clamp-2">{stalledModalStudent.question_text}</p>
+                  </div>
+                </div>
+
+                {hintSuccess ? (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{hintSuccess}</span>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSendTeacherHint} className="space-y-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                        Teacher Guidance Note / Socratic Tip:
+                      </label>
+                      <textarea
+                        rows={3}
+                        required
+                        placeholder="Type a targeted hint (e.g., 'Remember to check the minus sign in step 2 before dividing')..."
+                        value={teacherHintText}
+                        onChange={(e) => setTeacherHintText(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <SecondaryButton
+                        type="button"
+                        onClick={() => setStalledModalStudent(null)}
+                        className="text-xs py-1.5"
+                      >
+                        Cancel
+                      </SecondaryButton>
+                      <PrimaryButton
+                        type="submit"
+                        disabled={sendingHint || !teacherHintText.trim()}
+                        className="text-xs py-1.5 bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5"
+                      >
+                        {sendingHint ? (
+                          <span>Delivering Hint...</span>
+                        ) : (
+                          <>
+                            <Send className="w-3.5 h-3.5" /> Send Hint to Student
+                          </>
+                        )}
+                      </PrimaryButton>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           )}

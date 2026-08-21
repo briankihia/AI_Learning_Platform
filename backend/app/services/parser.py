@@ -353,4 +353,88 @@ async def recognize_handwritten_math(image_base64_or_data_url: str) -> dict:
             "success": False
         }
 
+class MisconceptionClusterItem(BaseModel):
+    id: str = Field(description="Short identifier for the misconception")
+    misconception_name: str = Field(description="Clear name for the conceptual misunderstanding")
+    severity: str = Field(description="'High', 'Medium', or 'Low'")
+    affected_students: List[str] = Field(description="List of student emails exhibiting this error")
+    question_text: str = Field(description="Question where error occurred")
+    root_cause: str = Field(description="Why students are getting stuck or confused")
+    recommended_remediation: str = Field(description="Actionable 2-minute review prompt or mini-lesson for the teacher")
+
+class MisconceptionClustersResponse(BaseModel):
+    clusters: List[MisconceptionClusterItem]
+
+async def synthesize_classwide_misconceptions(failed_attempts_data: List[dict]) -> List[dict]:
+    """
+    Analyzes collective student mistakes and Socratic dialogue confusion points across
+    an assignment to synthesize high-impact, actionable misconception clusters for the teacher.
+    """
+    if not failed_attempts_data:
+        return []
+
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        mock_clusters = []
+        for idx, item in enumerate(failed_attempts_data[:3], 1):
+            q_text = item.get("question_text", "Sample Question")
+            students = item.get("students", ["student1@gmail.com"])
+            mock_clusters.append({
+                "id": f"misc-{idx}",
+                "misconception_name": f"Sign & Operation Reversal in {q_text[:30]}...",
+                "severity": "High" if len(students) >= 2 else "Medium",
+                "affected_students": students,
+                "question_text": q_text,
+                "root_cause": "Students frequently dropped negative signs when isolating variables across the equality operator.",
+                "recommended_remediation": "Show a quick counter-example on the board: demonstrate (-x = 5 => x = -5) vs (x - 5 = 0)."
+            })
+        return mock_clusters
+
+    try:
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": MisconceptionClustersResponse,
+                "temperature": 0.3
+            }
+        )
+
+        prompt = (
+            "You are an expert diagnostic pedagogical analyst for educators.\n"
+            "Below is the data of student failed attempts and Socratic chat interactions for classroom questions:\n\n"
+            f"{failed_attempts_data}\n\n"
+            "Task: Synthesize and group these student mistakes into 1 to 5 high-impact Misconception Clusters.\n"
+            "For each cluster, specify:\n"
+            "1. `id`: short slug identifier\n"
+            "2. `misconception_name`: concise, descriptive educational name (e.g. 'Premature Rounding in Multi-Step Calculations')\n"
+            "3. `severity`: 'High' (if 3+ students), 'Medium' (if 2 students), 'Low' (if 1 student)\n"
+            "4. `affected_students`: list of student emails who made this error\n"
+            "5. `question_text`: relevant question statement\n"
+            "6. `root_cause`: clear diagnostic analysis of why students are making this error\n"
+            "7. `recommended_remediation`: a specific 2-minute actionable classroom remediation prompt, counter-example, or check-for-understanding question the teacher can use immediately."
+        )
+
+        response = await model.generate_content_async(prompt)
+        json_text = get_safe_response_text(response)
+        parsed = MisconceptionClustersResponse.model_validate_json(json_text)
+        return [c.model_dump() for c in parsed.clusters]
+    except Exception as e:
+        print(f"Error in synthesize_classwide_misconceptions: {e}")
+        # Fallback heuristic clustering if AI request fails
+        fallback_clusters = []
+        for idx, item in enumerate(failed_attempts_data, 1):
+            q_text = item.get("question_text", "Question")
+            students = item.get("students", [])
+            fallback_clusters.append({
+                "id": f"misc-err-{idx}",
+                "misconception_name": f"Difficulty with: {q_text[:40]}...",
+                "severity": "Medium",
+                "affected_students": students,
+                "question_text": q_text,
+                "root_cause": "Multiple students submitted incorrect attempts without reaching the solution.",
+                "recommended_remediation": f"Review key principles for '{q_text[:50]}' as a warm-up exercise."
+            })
+        return fallback_clusters
+
+
 

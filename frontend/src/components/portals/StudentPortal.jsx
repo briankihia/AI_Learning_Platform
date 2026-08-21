@@ -99,6 +99,18 @@ function SocraticChat({ submissionId, onCorrectAttempt }) {
         </span>
       </div>
 
+      {messages.some((m) => m.role === "teacher") && (
+        <div className="bg-amber-100/90 border border-amber-300 rounded-xl p-2.5 mb-3 flex items-center justify-between gap-2 text-xs text-amber-950 animate-fade-in shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-base">👨‍🏫</span>
+            <span className="font-bold">Your teacher added a guidance note to help you solve this!</span>
+          </div>
+          <span className="text-[10px] uppercase font-bold text-amber-800 bg-amber-200/80 px-2 py-0.5 rounded-md shrink-0">
+            Teacher Hint
+          </span>
+        </div>
+      )}
+
       {error && (
         <div className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-xl mb-3 flex items-center gap-1.5">
           <AlertCircle className="h-3.5 w-3.5" /> {error}
@@ -115,9 +127,16 @@ function SocraticChat({ submissionId, onCorrectAttempt }) {
               className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 m.role === "user"
                   ? "bg-indigo-600 text-white rounded-br-xs"
+                  : m.role === "teacher"
+                  ? "bg-amber-50 border-2 border-amber-300 text-amber-950 rounded-bl-xs shadow-sm"
                   : "bg-white border border-slate-200 text-slate-700 rounded-bl-xs shadow-xs"
               }`}
             >
+              {m.role === "teacher" && (
+                <span className="flex items-center gap-1 font-bold text-[10px] uppercase tracking-wider text-amber-800 mb-1">
+                  👨‍🏫 Teacher Guidance Note
+                </span>
+              )}
               <MarkdownRenderer content={m.content} />
             </div>
           </div>
