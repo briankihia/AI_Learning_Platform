@@ -581,4 +581,124 @@ export const api = {
       }
     },
   },
+
+  trainer: {
+    getProfile: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/profile`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load trainer profile");
+      return res.json();
+    },
+
+    updateProfile: async (data) => {
+      const res = await fetch(`${API_BASE_URL}/trainer/profile`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to update trainer profile");
+      }
+      return res.json();
+    },
+
+    getMasteryMatrix: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/mastery-matrix`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load concept mastery matrix");
+      return res.json();
+    },
+
+    getMemories: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/memories`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load cognitive blindspots");
+      return res.json();
+    },
+
+    toggleMemory: async (logId, isActive) => {
+      const res = await fetch(`${API_BASE_URL}/trainer/memories/${logId}/toggle`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ is_active: isActive }),
+      });
+      if (!res.ok) throw new Error("Failed to toggle cognitive memory log");
+      return res.json();
+    },
+
+    getDailyWorkout: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/daily-workout`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load daily cognitive workout");
+      return res.json();
+    },
+
+    generateDailyWorkout: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/daily-workout/generate`, {
+        method: "POST",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to generate new daily workout");
+      return res.json();
+    },
+
+    completeWorkoutStep: async (stepType, isCorrect = true, submittedAnswer = "") => {
+      const res = await fetch(`${API_BASE_URL}/trainer/daily-workout/step`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          step_type: stepType,
+          is_correct: isCorrect,
+          submitted_answer: submittedAnswer,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to record workout step progress");
+      return res.json();
+    },
+
+    startFeynman: async (conceptTopic, aiStudentPersona = "Curious Beginner") => {
+      const res = await fetch(`${API_BASE_URL}/trainer/feynman/start`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          concept_topic: conceptTopic,
+          ai_student_persona: aiStudentPersona,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to start Teach-the-AI session");
+      return res.json();
+    },
+
+    chatFeynman: async (sessionId, message) => {
+      const res = await fetch(`${API_BASE_URL}/trainer/feynman/chat`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          session_id: sessionId,
+          message: message,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to send explanation to AI student");
+      return res.json();
+    },
+
+    getReadiness: async () => {
+      const res = await fetch(`${API_BASE_URL}/trainer/readiness`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load exam readiness forecast");
+      return res.json();
+    },
+  },
 };
+

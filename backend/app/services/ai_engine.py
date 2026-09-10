@@ -2,8 +2,9 @@ import re
 from decimal import Decimal
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
-from typing import List, Dict, Any, AsyncGenerator
+from typing import List, Dict, Any, AsyncGenerator, Optional
 from app.config import settings
+
 
 # Gemini 2.5 Flash Rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
 INPUT_COST_PER_TOKEN = Decimal("0.000000075")
@@ -77,11 +78,37 @@ def get_socratic_system_prompt(
     question_text: str,
     correct_answer: str,
     step_by_step_solution: List[str],
-    rigor: str
+    rigor: str,
+    persona: str = "MENTOR",
+    interests: Optional[List[str]] = None,
+    active_blindspots: Optional[List[str]] = None,
+    grit_score: int = 100,
+    streak_days: int = 1
 ) -> str:
     solution_str = "\n".join(f"Step {i+1}: {step}" for i, step in enumerate(step_by_step_solution))
     
-    prompt = f"""You are an expert Socratic Tutor. Your goal is to guide the student to discover the correct solution themselves without ever giving it away.
+    # Persona Customization
+    persona_guide = ""
+    if persona == "COACH":
+        persona_guide = "COACHING PERSONA: High-Performance Coach (Marcus). Keep hints energetic, punchy, direct, and technique-driven. Challenge the learner to verify their intermediate steps quickly."
+    elif persona == "STORYTELLER":
+        interests_str = ", ".join(interests) if interests else "real-world mechanics, sports, simulation"
+        persona_guide = f"COACHING PERSONA: Analogy Master (Eli). Frame mathematical mechanics using vivid real-world analogies, especially relating to: {interests_str}."
+    elif persona == "PATIENT_GUIDE":
+        persona_guide = "COACHING PERSONA: Patient Guide (Aria). Be exceptionally calm, reassuring, and gentle. Reduce test anxiety and focus on only one single micro-step at a time."
+    else:  # MENTOR
+        persona_guide = "COACHING PERSONA: Socratic Mentor (Sophia). Be warm, intellectually stimulating, and guide through thoughtful inquiry from first principles."
+
+    blindspot_context = ""
+    if active_blindspots:
+        blindspot_list = "\n".join(f"- {b}" for b in active_blindspots[:3])
+        blindspot_context = f"\n\n[KNOWN LEARNER BLINDSPOTS TO WATCH OUT FOR]:\n{blindspot_list}\n*Tip: If the learner makes one of these common mistakes, proactively nudge them on that specific pattern without giving away the answer.*"
+
+    prompt = f"""You are an expert Socratic Tutor acting as the student's Personal Academic Trainer. Your goal is to guide the student to discover the correct solution themselves without ever giving it away.
+
+{persona_guide}
+[Learner Stats: Daily Streak {streak_days} days | Grit Score {grit_score}]
+{blindspot_context}
 
 Here is the problem details:
 [QUESTION]
@@ -121,7 +148,12 @@ async def stream_socratic_response(
     correct_answer: str,
     step_by_step_solution: List[str],
     chat_history: List[Dict[str, Any]],
-    rigor: str
+    rigor: str,
+    persona: str = "MENTOR",
+    interests: Optional[List[str]] = None,
+    active_blindspots: Optional[List[str]] = None,
+    grit_score: int = 100,
+    streak_days: int = 1
 ) -> AsyncGenerator[str, None]:
     """
     Asynchronously streams Socratic guidance to the student using Google Gemini.
@@ -140,7 +172,17 @@ async def stream_socratic_response(
             yield chunk
         return
 
-    system_prompt = get_socratic_system_prompt(question_text, correct_answer, step_by_step_solution, rigor)
+    system_prompt = get_socratic_system_prompt(
+        question_text=question_text,
+        correct_answer=correct_answer,
+        step_by_step_solution=step_by_step_solution,
+        rigor=rigor,
+        persona=persona,
+        interests=interests,
+        active_blindspots=active_blindspots,
+        grit_score=grit_score,
+        streak_days=streak_days
+    )
     
     # Map messages format to Gemini contents: role mapping (user -> user, assistant -> model)
     contents = []
@@ -245,3 +287,170 @@ async def evaluate_answer_with_ai(question_text: str, correct_answer: str, stude
     except Exception:
         # Fallback to string matching
         return False
+
+
+import json
+
+async def generate_daily_workout_with_ai(
+    weakest_concepts: List[str],
+    strong_concepts: List[str],
+    blindspots: List[str],
+    interests: List[str],
+    target_goal: str,
+    persona: str = "MENTOR"
+) -> Optional[Dict[str, Any]]:
+    """
+    Dynamically generates today's 3-stage cognitive workout using Gemini LLM.
+    Embeds student's custom interest analogies and targets their exact weak concepts and blindspots.
+    """
+    if settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY:
+        return None
+
+    interests_str = ", ".join(interests) if interests else "Science, Sports, Gaming"
+    weak_str = ", ".join(weakest_concepts) if weakest_concepts else "Algebraic Factoring, Functions"
+    blindspots_str = "; ".join(blindspots) if blindspots else "Sign errors when factoring"
+    
+    prompt = f"""You are an elite AI Academic Trainer designing today's 3-Stage Cognitive Workout for a student.
+Student Context:
+- Target Goal / Exam: {target_goal or 'Master Core Curriculum'}
+- Weakest Concepts (Need Core Drills): {weak_str}
+- Known Blindspots / Traps to test: {blindspots_str}
+- Personal Interests (Use these to make problems relatable & fun): {interests_str}
+- Coaching Persona: {persona}
+
+Create a personalized 3-stage workout in JSON format with this EXACT structure:
+{{
+  "warmup_items": [
+    {{
+      "title": "Rapid Retrieval Warm-up",
+      "concept_tag": "Concept name",
+      "question_text": "Quick retrieval problem (LaTeX formulas formatted like \\\\( x^2 \\\\))",
+      "correct_answer": "Concise expected answer (e.g. x = 2)",
+      "difficulty": "Easy",
+      "hint": "Helpful Socratic hint without giving away the answer",
+      "step_by_step_solution": ["Step 1 explanation", "Step 2 explanation", "Final answer"]
+    }}
+  ],
+  "core_items": [
+    {{
+      "title": "Targeted Core Drill",
+      "concept_tag": "Weak concept name",
+      "question_text": "Targeted problem directly addressing their weak concept and blindspot",
+      "correct_answer": "Expected answer",
+      "difficulty": "Medium",
+      "hint": "Socratic hint",
+      "step_by_step_solution": ["Step 1", "Step 2", "Step 3"]
+    }}
+  ],
+  "boss_item": {{
+    "title": "Boss Synthesis Challenge",
+    "concept_tag": "Integrated Mastery",
+    "question_text": "Multi-step synthesis problem combining concepts, themed around one of their interests: {interests_str}",
+    "correct_answer": "Expected answer",
+    "difficulty": "Hard",
+    "hint": "High-level strategic hint",
+    "step_by_step_solution": ["Step 1", "Step 2", "Step 3", "Step 4"]
+  }},
+  "summary_notes": "A 1-sentence encouraging overview from their coach explaining why this specific workout was generated today."
+}}
+
+Return ONLY valid JSON with no extra markdown fences or surrounding commentary.
+"""
+
+    try:
+        model = genai.GenerativeModel(settings.GEMINI_MODEL)
+        response = await model.generate_content_async(prompt)
+        text = get_safe_response_text(response).strip()
+        if text.startswith("```json"):
+            text = text[7:]
+        if text.startswith("```"):
+            text = text[3:]
+        if text.endswith("```"):
+            text = text[:-3]
+        data = json.loads(text.strip())
+        return data
+    except Exception as e:
+        print(f"Dynamic workout AI generation note: {e}")
+        return None
+
+
+async def generate_teach_ai_chat_response(
+    concept_topic: str,
+    ai_student_persona: str,
+    chat_history: List[Dict[str, Any]],
+    learner_message: str
+) -> Dict[str, Any]:
+    """
+    Dynamically generates the AI student's reaction in the Feynman arena using Gemini.
+    If the explanation is thorough, evaluates mastery (0-100) and marks completed.
+    """
+    user_msgs_count = sum(1 for m in chat_history if m.get("role") == "user") + 1
+    
+    if settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY:
+        if user_msgs_count >= 2:
+            return {
+                "ai_reply": f"Aha, that makes total sense now! You explained {concept_topic} clearly without jargon. Mastery evaluation complete!",
+                "is_completed": True,
+                "mastery_rating": 90,
+                "clarity_feedback": "Great explanation from intuition and first principles."
+            }
+        return {
+            "ai_reply": f"That helps! But why does that rule hold true? Can you give me an everyday example of {concept_topic}?",
+            "is_completed": False,
+            "mastery_rating": None,
+            "clarity_feedback": None
+        }
+    
+    history_str = "\n".join(f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in chat_history)
+    
+    prompt = f"""You are role-playing as a student learning about '{concept_topic}'.
+Your Persona: {ai_student_persona}
+- If 'Curious Beginner': You are polite, earnest, and get easily confused by big jargon words. You want intuitive explanations.
+- If 'Confused Classmate': You mix up formulas and want to know *why* a particular method is used over standard arithmetic.
+- If 'Skeptical Peer': You demand to know why anyone should care and what real-world problem this solves.
+
+The user is playing the role of teacher using the Feynman Technique.
+Current Conversation History:
+{history_str}
+USER (Learner's latest explanation): {learner_message}
+
+Instructions:
+1. If the learner's explanation is still brief, missing underlying principles, or has gaps (or this is only turn {user_msgs_count}):
+   - Respond in character with an insightful, curious follow-up question challenging them to explain a specific detail or edge case.
+   - Set "is_completed": false.
+2. If the learner has now provided a thorough, clear explanation that intuitively explains '{concept_topic}' (or has answered 2+ substantive turns):
+   - Respond in character thanking them for finally helping you understand.
+   - Set "is_completed": true.
+   - Provide a "mastery_rating" (integer between 75 and 98 based on how clear their explanation was).
+   - Provide "clarity_feedback" (constructive 2-sentence summary of what they did best).
+
+Return JSON with this EXACT structure:
+{{
+  "ai_reply": "Your response in character",
+  "is_completed": true or false,
+  "mastery_rating": 92 or null,
+  "clarity_feedback": "Feedback string" or null
+}}
+"""
+
+    try:
+        model = genai.GenerativeModel(settings.GEMINI_MODEL)
+        response = await model.generate_content_async(prompt)
+        text = get_safe_response_text(response).strip()
+        if text.startswith("```json"):
+            text = text[7:]
+        if text.startswith("```"):
+            text = text[3:]
+        if text.endswith("```"):
+            text = text[:-3]
+        data = json.loads(text.strip())
+        return data
+    except Exception as e:
+        print(f"Feynman AI chat generation fallback note: {e}")
+        return {
+            "ai_reply": f"That's a very helpful intuition for {concept_topic}! Can you clarify how this applies to more complex examples?",
+            "is_completed": user_msgs_count >= 2,
+            "mastery_rating": 88 if user_msgs_count >= 2 else None,
+            "clarity_feedback": "Clear explanation of core principles." if user_msgs_count >= 2 else None
+        }
+

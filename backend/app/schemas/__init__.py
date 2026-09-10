@@ -37,6 +37,18 @@ from app.schemas.schemas import (
     PersonalizedStudyGuideOut,
     StudyGuideRequest,
     StudyGuideSummaryOut,
+    LearnerProfileOut,
+    LearnerProfileUpdate,
+    ConceptMasteryOut,
+    LearnerMemoryLogOut,
+    LearnerMemoryToggleRequest,
+    WorkoutQuestionItem,
+    DailyWorkoutOut,
+    DailyWorkoutStepRequest,
+    TeachAiStartRequest,
+    TeachAiChatRequest,
+    TeachAiSessionOut,
+    ReadinessForecastOut,
 )
 
 __all__ = [
@@ -78,5 +90,18 @@ __all__ = [
     "PersonalizedStudyGuideOut",
     "StudyGuideRequest",
     "StudyGuideSummaryOut",
+    "LearnerProfileOut",
+    "LearnerProfileUpdate",
+    "ConceptMasteryOut",
+    "LearnerMemoryLogOut",
+    "LearnerMemoryToggleRequest",
+    "WorkoutQuestionItem",
+    "DailyWorkoutOut",
+    "DailyWorkoutStepRequest",
+    "TeachAiStartRequest",
+    "TeachAiChatRequest",
+    "TeachAiSessionOut",
+    "ReadinessForecastOut",
 ]
+
 

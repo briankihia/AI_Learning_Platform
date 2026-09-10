@@ -30,6 +30,7 @@ import { MarkdownRenderer } from "../ui/MarkdownRenderer";
 import { ScratchpadCanvas } from "../ui/ScratchpadCanvas";
 import { MathToolbar } from "../ui/MathToolbar";
 import { StudyGuideModal } from "../ui/StudyGuideModal";
+import { TrainerHub } from "./TrainerHub";
 
 
 function SocraticChat({ submissionId, onCorrectAttempt }) {
@@ -429,6 +430,14 @@ export const SelfGuidedPortal = ({ tab, onChangeTab }) => {
   const progress = questions.length
     ? Math.round((Object.keys(submissions).length / questions.length) * 100)
     : 0;
+
+  if (tab === "trainer" || tab === "feynman") {
+    return (
+      <div className="space-y-6">
+        <TrainerHub onNavigateToPractice={() => onChangeTab && onChangeTab("vault")} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

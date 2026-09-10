@@ -7,6 +7,11 @@ from app.models.models import (
     Submission,
     SocraticChatState,
     StudyGuide,
+    LearnerProfile,
+    ConceptMastery,
+    LearnerMemoryLog,
+    DailyWorkout,
+    TeachAiSession,
 )
 
 __all__ = [
@@ -18,5 +23,11 @@ __all__ = [
     "Submission",
     "SocraticChatState",
     "StudyGuide",
+    "LearnerProfile",
+    "ConceptMastery",
+    "LearnerMemoryLog",
+    "DailyWorkout",
+    "TeachAiSession",
 ]
+
 

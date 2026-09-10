@@ -293,5 +293,125 @@ class PersonalizedStudyGuideOut(BaseModel):
     self_check_questions: List[SelfCheckQuestion] = []
 
 
+# 8. Learner Personal Trainer Schemas
+
+class LearnerProfileOut(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    coaching_persona: str
+    learning_interests: List[str]
+    target_goal: Optional[str] = None
+    target_exam_date: Optional[datetime] = None
+    current_streak_days: int
+    last_active_date: Optional[datetime] = None
+    total_xp: int
+    grit_score: int
+    preferred_pacing: str
+
+    class Config:
+        from_attributes = True
+
+class LearnerProfileUpdate(BaseModel):
+    coaching_persona: Optional[str] = Field(default=None, description="MENTOR, COACH, STORYTELLER, PATIENT_GUIDE")
+    learning_interests: Optional[List[str]] = Field(default=None, description="List of user interests e.g. ['Football', 'Gaming', 'Cars']")
+    target_goal: Optional[str] = Field(default=None, description="Target goal e.g. 'SAT Math 750+', 'Calculus Exam'")
+    target_exam_date: Optional[datetime] = Field(default=None, description="Optional target test/exam deadline")
+    preferred_pacing: Optional[str] = Field(default=None, description="FAST, BALANCED, THOROUGH")
+
+class ConceptMasteryOut(BaseModel):
+    id: uuid.UUID
+    concept_tag: str
+    mastery_score: float
+    total_attempts: int
+    correct_count: int
+    stalled_count: int
+    repetition_interval_days: int
+    last_reviewed_at: datetime
+    next_review_due: datetime
+    is_due_for_review: bool = False
+
+    class Config:
+        from_attributes = True
+
+class LearnerMemoryLogOut(BaseModel):
+    id: uuid.UUID
+    memory_type: str
+    summary: str
+    context: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class LearnerMemoryToggleRequest(BaseModel):
+    is_active: bool
+
+class WorkoutQuestionItem(BaseModel):
+    id: str
+    title: str
+    question_text: str
+    correct_answer: str
+    concept_tag: str
+    difficulty: str
+    hint: Optional[str] = None
+    step_by_step_solution: Optional[List[str]] = None
+
+class DailyWorkoutOut(BaseModel):
+    id: uuid.UUID
+    workout_date: str
+    status: str
+    warmup_items: List[Dict[str, Any]]
+    core_items: List[Dict[str, Any]]
+    boss_item: Optional[Dict[str, Any]] = None
+    warmup_done: bool
+    core_done: bool
+    boss_done: bool
+    xp_earned: int
+    summary_notes: Optional[str] = None
+    completed_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class DailyWorkoutStepRequest(BaseModel):
+    step_type: str = Field(..., description="'warmup', 'core', or 'boss'")
+    is_correct: bool = Field(default=True)
+    submitted_answer: Optional[str] = None
+
+class TeachAiStartRequest(BaseModel):
+    concept_topic: str = Field(..., description="Concept topic student wants to teach (e.g. 'Pythagorean Theorem', 'Chain Rule')")
+    ai_student_persona: Optional[str] = Field(default="Curious Beginner", description="Persona for the AI student")
+
+class TeachAiChatRequest(BaseModel):
+    session_id: uuid.UUID
+    message: str = Field(..., min_length=1, description="Learner's explanation to the AI student")
+
+class TeachAiSessionOut(BaseModel):
+    id: uuid.UUID
+    concept_topic: str
+    ai_student_persona: str
+    prompt_question: str
+    chat_history: List[Dict[str, Any]]
+    mastery_rating: Optional[int] = None
+    clarity_feedback: Optional[str] = None
+    is_completed: bool
+
+    class Config:
+        from_attributes = True
+
+class ReadinessForecastOut(BaseModel):
+    target_goal: str
+    target_exam_date: Optional[datetime] = None
+    days_remaining: Optional[int] = None
+    estimated_readiness_pct: int
+    mastered_concepts_count: int
+    struggling_concepts_count: int
+    total_tracked_concepts: int
+    recommended_focus_areas: List[str]
+    coaching_verdict: str
+
+
+
 
 

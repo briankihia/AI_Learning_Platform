@@ -125,3 +125,103 @@ class StudyGuide(HasWorkspace, SQLModel, table=True):
     student: Optional[User] = Relationship()
     assignment: Optional[Assignment] = Relationship(sa_relationship_kwargs={"foreign_keys": "[StudyGuide.assignment_id]"})
 
+
+# 7. Learner Personal Trainer Models
+
+class LearnerProfile(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "learner_profiles"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", unique=True, index=True)
+    coaching_persona: str = Field(default="MENTOR")  # MENTOR, COACH, STORYTELLER, PATIENT_GUIDE
+    learning_interests: List[str] = Field(default_factory=lambda: ["Science", "Real-world Applications"], sa_column=Column(JSON))
+    target_goal: Optional[str] = Field(default="Master Core Curriculum", nullable=True)
+    target_exam_date: Optional[datetime] = Field(default=None, nullable=True)
+    current_streak_days: int = Field(default=1)
+    last_active_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    total_xp: int = Field(default=0)
+    grit_score: int = Field(default=100)  # Calculated resilience rating based on working through stalled questions
+    preferred_pacing: str = Field(default="BALANCED")  # FAST, BALANCED, THOROUGH
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    user: Optional[User] = Relationship()
+
+
+class ConceptMastery(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "concept_mastery"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    concept_tag: str = Field(index=True)  # e.g., "Algebra / Quadratic Factoring"
+    mastery_score: float = Field(default=0.5)  # 0.0 to 1.0 (BKT probability of mastery)
+    total_attempts: int = Field(default=0)
+    correct_count: int = Field(default=0)
+    stalled_count: int = Field(default=0)
+    repetition_interval_days: int = Field(default=1)  # Spaced repetition interval (1, 3, 7, 14, 30)
+    last_reviewed_at: datetime = Field(default_factory=datetime.utcnow)
+    next_review_due: datetime = Field(default_factory=datetime.utcnow)
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    user: Optional[User] = Relationship()
+
+
+class LearnerMemoryLog(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "learner_memory_logs"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    memory_type: str = Field(index=True)  # BLINDSPOT, STRENGTH, COGNITIVE_HABIT, MILESTONE
+    summary: str = Field(...)  # e.g., "Frequently forgets to distribute negative signs across parentheses"
+    context: Optional[str] = Field(default=None, nullable=True)  # Context topic or problem source
+    is_active: bool = Field(default=True)
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    user: Optional[User] = Relationship()
+
+
+class DailyWorkout(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "daily_workouts"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    workout_date: str = Field(index=True)  # YYYY-MM-DD
+    status: str = Field(default="PENDING")  # PENDING, COMPLETED
+    warmup_items: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))  # Spaced retrieval questions
+    core_items: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))    # Weak concept drills
+    boss_item: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON))        # Stretch challenge problem
+    warmup_done: bool = Field(default=False)
+    core_done: bool = Field(default=False)
+    boss_done: bool = Field(default=False)
+    xp_earned: int = Field(default=0)
+    summary_notes: Optional[str] = Field(default=None, nullable=True)
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    completed_at: Optional[datetime] = Field(default=None, nullable=True)
+
+    user: Optional[User] = Relationship()
+
+
+class TeachAiSession(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "teach_ai_sessions"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    concept_topic: str = Field(index=True)
+    ai_student_persona: str = Field(default="Curious Beginner")
+    prompt_question: str = Field(...)
+    chat_history: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    mastery_rating: Optional[int] = Field(default=None, nullable=True)  # 0 to 100
+    clarity_feedback: Optional[str] = Field(default=None, nullable=True)
+    is_completed: bool = Field(default=False)
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    user: Optional[User] = Relationship()
+
+

@@ -60,6 +60,19 @@ async def chat_stream(
     session.add(chat_state)
     await session.commit()
     
+    # Fetch learner profile & active blindspots for trainer-centered coaching
+    from app.services.trainer_service import get_or_create_learner_profile, extract_and_update_learner_insights
+    from app.models import LearnerMemoryLog
+    
+    learner_profile = await get_or_create_learner_profile(current_user, session)
+    mem_stmt = select(LearnerMemoryLog).where(
+        LearnerMemoryLog.user_id == current_user.id,
+        LearnerMemoryLog.memory_type == "BLINDSPOT",
+        LearnerMemoryLog.is_active == True
+    )
+    mem_res = await session.execute(mem_stmt)
+    active_blindspots = [m.summary for m in mem_res.scalars().all()]
+
     chat_state_id = chat_state.id
     user_id = current_user.id
     user_message = request_in.message
@@ -67,16 +80,25 @@ async def chat_stream(
     correct_answer = question.correct_answer
     step_by_step_solution = question.step_by_step_solution
     rigor = assignment.ai_rigor
+    coaching_persona = learner_profile.coaching_persona
+    interests = learner_profile.learning_interests
+    grit_score = learner_profile.grit_score
+    streak_days = learner_profile.current_streak_days
 
     async def sse_generator():
         accumulated_response = ""
-        # Stream from AI service
+        # Stream from AI service with hyper-personalized learner context
         async for chunk in stream_socratic_response(
             question_text=question_text,
             correct_answer=correct_answer,
             step_by_step_solution=step_by_step_solution,
             chat_history=updated_history,
-            rigor=rigor
+            rigor=rigor,
+            persona=coaching_persona,
+            interests=interests,
+            active_blindspots=active_blindspots,
+            grit_score=grit_score,
+            streak_days=streak_days
         ):
             accumulated_response += chunk
             yield f"data: {chunk}\n\n"
@@ -101,6 +123,17 @@ async def chat_stream(
                 db_user.credit_used_usd = (db_user.credit_used_usd or Decimal("0")) + Decimal(str(cost_usd))
                 db_user.tokens_used = (db_user.tokens_used or 0) + tokens_count
                 background_session.add(db_user)
+
+            # Update learner insights and check for stalls
+            is_stall = len(updated_history) >= 4
+            await extract_and_update_learner_insights(
+                user_id=user_id,
+                question_text=question_text,
+                submitted_answer=user_message,
+                is_correct=False,
+                session=background_session,
+                is_stall=is_stall
+            )
 
             await background_session.commit()
                 

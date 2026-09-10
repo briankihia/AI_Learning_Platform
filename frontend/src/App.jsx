@@ -20,7 +20,10 @@ import {
   GraduationCap,
   X,
   Radio,
-  Lightbulb
+  Lightbulb,
+  Flame,
+  BrainCircuit,
+  Zap
 } from "lucide-react";
 
 const tabsByRole = {
@@ -38,10 +41,12 @@ const tabsByRole = {
     { key: "credits", label: "AI Credits & Tokens", icon: DollarSign },
   ],
   WorkspaceStudent: [
+    { key: "trainer", label: "AI Personal Trainer", icon: Flame },
     { key: "assignment", label: "Active Practice", icon: FileText },
     { key: "progress", label: "Progress Summary", icon: ListChecks },
   ],
   IndividualStudent: [
+    { key: "trainer", label: "AI Personal Trainer", icon: Flame },
     { key: "upload", label: "Upload worksheet", icon: Upload },
     { key: "vault", label: "Practice vault", icon: FolderOpen },
     { key: "analytics", label: "Learning Analytics", icon: TrendingUp },

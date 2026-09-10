@@ -7,7 +7,7 @@ from app.database import engine, async_session_maker
 from app.config import settings
 import app.models  # Ensure all models register on SQLModel.metadata
 from app.models import Tier
-from app.routers import auth_router, workspaces_router, assignments_router, socratic_router
+from app.routers import auth_router, workspaces_router, assignments_router, socratic_router, trainer_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -15,7 +15,7 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(SQLModel.metadata.create_all)
-            # Ensure new columns exist on assignments table in PostgreSQL / SQLite
+            # Ensure new columns/tables exist in PostgreSQL / SQLite
             try:
                 await conn.execute(text("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS assigned_student_emails JSON;"))
                 await conn.execute(text("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS is_remediation BOOLEAN DEFAULT FALSE;"))
@@ -23,18 +23,88 @@ async def lifespan(app: FastAPI):
                 await conn.execute(text("ALTER TABLE questions ADD COLUMN IF NOT EXISTS is_study_guide_self_check BOOLEAN DEFAULT FALSE;"))
                 await conn.execute(text("ALTER TABLE study_guides ADD COLUMN IF NOT EXISTS booster_assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL;"))
                 await conn.execute(text("""
-                    CREATE TABLE IF NOT EXISTS study_guides (
+                    CREATE TABLE IF NOT EXISTS learner_profiles (
                         id UUID PRIMARY KEY,
-                        student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                        assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL,
-                        title VARCHAR NOT NULL,
-                        content JSON NOT NULL,
+                        user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                        coaching_persona VARCHAR NOT NULL DEFAULT 'MENTOR',
+                        learning_interests JSON,
+                        target_goal VARCHAR DEFAULT 'Master Core Curriculum',
+                        target_exam_date TIMESTAMP WITH TIME ZONE,
+                        current_streak_days INTEGER DEFAULT 1,
+                        last_active_date TIMESTAMP WITH TIME ZONE,
+                        total_xp INTEGER DEFAULT 0,
+                        grit_score INTEGER DEFAULT 100,
+                        preferred_pacing VARCHAR DEFAULT 'BALANCED',
                         workspace_id UUID REFERENCES workspaces(id),
                         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                     );
                 """))
-                print("Assignments and study_guides schema verified/migrated successfully.")
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS concept_mastery (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        concept_tag VARCHAR NOT NULL,
+                        mastery_score FLOAT DEFAULT 0.5,
+                        total_attempts INTEGER DEFAULT 0,
+                        correct_count INTEGER DEFAULT 0,
+                        stalled_count INTEGER DEFAULT 0,
+                        repetition_interval_days INTEGER DEFAULT 1,
+                        last_reviewed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        next_review_due TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        workspace_id UUID REFERENCES workspaces(id),
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS learner_memory_logs (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        memory_type VARCHAR NOT NULL,
+                        summary TEXT NOT NULL,
+                        context TEXT,
+                        is_active BOOLEAN DEFAULT TRUE,
+                        workspace_id UUID REFERENCES workspaces(id),
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS daily_workouts (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        workout_date VARCHAR NOT NULL,
+                        status VARCHAR DEFAULT 'PENDING',
+                        warmup_items JSON,
+                        core_items JSON,
+                        boss_item JSON,
+                        warmup_done BOOLEAN DEFAULT FALSE,
+                        core_done BOOLEAN DEFAULT FALSE,
+                        boss_done BOOLEAN DEFAULT FALSE,
+                        xp_earned INTEGER DEFAULT 0,
+                        summary_notes TEXT,
+                        workspace_id UUID REFERENCES workspaces(id),
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        completed_at TIMESTAMP WITH TIME ZONE
+                    );
+                """))
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS teach_ai_sessions (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        concept_topic VARCHAR NOT NULL,
+                        ai_student_persona VARCHAR DEFAULT 'Curious Beginner',
+                        prompt_question TEXT NOT NULL,
+                        chat_history JSON,
+                        mastery_rating INTEGER,
+                        clarity_feedback TEXT,
+                        is_completed BOOLEAN DEFAULT FALSE,
+                        workspace_id UUID REFERENCES workspaces(id),
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                print("Trainer models and schema verified/migrated successfully.")
             except Exception as mig_err:
                 print(f"Column/table migration check note: {mig_err}")
         print("Database schema synchronized successfully.")
@@ -109,6 +179,8 @@ app.include_router(auth_router)
 app.include_router(workspaces_router)
 app.include_router(assignments_router)
 app.include_router(socratic_router)
+app.include_router(trainer_router)
+
 
 @app.get("/")
 async def root():
