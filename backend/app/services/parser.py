@@ -1,6 +1,6 @@
 from io import BytesIO
 import re
-from typing import List, Any
+from typing import List, Any, Dict, Optional
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 import google.generativeai as genai
@@ -435,6 +435,268 @@ async def synthesize_classwide_misconceptions(failed_attempts_data: List[dict]) 
                 "recommended_remediation": f"Review key principles for '{q_text[:50]}' as a warm-up exercise."
             })
         return fallback_clusters
+
+
+# ============================================================================
+# 1-Click Targeted Remediation Generation
+# ============================================================================
+
+async def generate_remediation_questions_from_cluster(
+    misconception_name: str,
+    root_cause: str,
+    context_question: str,
+    recommended_remediation: str,
+    grade_level: str = "High School"
+) -> ExtractedQuestionsList:
+    """
+    Generates 3 targeted practice questions designed specifically to counter a detected misconception
+    and reinforce conceptual understanding.
+    """
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        return ExtractedQuestionsList(
+            questions=[
+                ExtractedQuestion(
+                    question_text=f"Check your signs: Simplify -2(3x - 4) and state the constant term.",
+                    correct_answer="-6x + 8",
+                    steps=[
+                        "Distribute -2 to 3x: -2 * 3x = -6x",
+                        "Distribute -2 to -4: -2 * -4 = +8 (negative times negative is positive)",
+                        "Combine: -6x + 8. Constant term is 8."
+                    ]
+                ),
+                ExtractedQuestion(
+                    question_text=f"Solve for x: -3x + 9 = 24",
+                    correct_answer="-5",
+                    steps=[
+                        "Subtract 9 from both sides: -3x = 15",
+                        "Divide both sides by -3: x = 15 / (-3)",
+                        "Simplify: x = -5"
+                    ]
+                ),
+                ExtractedQuestion(
+                    question_text=f"Verify and solve: 4(x - 2) = -2(x + 5)",
+                    correct_answer="-1/3",
+                    steps=[
+                        "Expand left side: 4x - 8",
+                        "Expand right side: -2x - 10",
+                        "Add 2x to both sides: 6x - 8 = -10",
+                        "Add 8 to both sides: 6x = -2",
+                        "Divide by 6: x = -2/6 = -1/3"
+                    ]
+                )
+            ]
+        )
+
+    try:
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": ExtractedQuestionsList,
+                "temperature": 0.3
+            }
+        )
+
+        prompt = f"""You are a master STEM educator specializing in targeted pedagogical remediation.
+A cohort of students in a {grade_level} class demonstrated this specific conceptual misconception:
+
+[MISCONCEPTION NAME]
+{misconception_name}
+
+[ROOT CAUSE DIAGNOSIS]
+{root_cause}
+
+[ORIGINAL PROBLEM CONTEXT]
+{context_question}
+
+[RECOMMENDED REMEDIATION STRATEGY]
+{recommended_remediation}
+
+TASK:
+Create exactly 3 progressive remediation questions tailored to eradicate this error:
+1. Question 1 (Contrast/Counter-Example): Directly isolates and disproves the common pitfall with immediate feedback.
+2. Question 2 (Core Method Practice): Reinforces the step-by-step correct procedure.
+3. Question 3 (Transfer & Verification): A problem with slight variation to verify the misconception is fully resolved.
+
+Each question must include:
+- `question_text`: Clean question statement with LaTeX math where appropriate.
+- `correct_answer`: Exact concise answer string.
+- `steps`: Clear, chronological step-by-step Socratic solution steps."""
+
+        response = await model.generate_content_async(prompt)
+        json_text = get_safe_response_text(response)
+        parsed = ExtractedQuestionsList.model_validate_json(json_text)
+        return parsed
+    except Exception as e:
+        print(f"Error in generate_remediation_questions_from_cluster: {e}")
+        # Fallback to standard generated questions
+        return await generate_assignment_from_prompt(
+            topic=misconception_name,
+            grade_level=grade_level,
+            difficulty="Medium",
+            num_questions=3,
+            question_type="AUTO"
+        )
+
+
+# ============================================================================
+# Smart Personalized Study Guide & Formula Vault Generator
+# ============================================================================
+
+class MistakeJournalItem(BaseModel):
+    question_text: str = Field(description="The question statement where the student struggled")
+    student_initial_attempt: str = Field(description="The student's initial incorrect answer or approach")
+    underlying_misunderstanding: str = Field(description="Explanation of why this attempt was incorrect or misleading")
+    takeaway_rule: str = Field(description="The key memorable rule, trick, or principle to remember next time")
+
+class FormulaItem(BaseModel):
+    name: str = Field(description="Name of the formula, theorem, or algebraic law")
+    latex_formula: str = Field(description="Clean LaTeX formula, e.g. 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}'")
+    when_to_use: str = Field(description="Short description of when and how to apply this formula")
+
+class SelfCheckItem(BaseModel):
+    question: str = Field(description="A quick diagnostic self-check practice question")
+    answer: str = Field(description="The exact correct answer")
+    explanation: str = Field(description="Brief explanation and solution steps")
+
+class PersonalizedStudyGuideResponse(BaseModel):
+    title: str = Field(description="Engaging title for the study guide")
+    summary: str = Field(description="Personalized pedagogical summary of the student's progress and focus areas")
+    mastery_score_text: str = Field(description="Summary text of student's performance, e.g. '75% Initial Mastery'")
+    mistakes: List[MistakeJournalItem] = Field(description="List of analyzed student mistakes and takeaways")
+    formula_vault: List[FormulaItem] = Field(description="Relevant formulas and definitions used in these problems")
+    self_check_questions: List[SelfCheckItem] = Field(description="2 quick check-for-understanding practice questions")
+
+
+async def generate_personalized_study_guide(
+    student_email: str,
+    submission_data: List[Dict[str, Any]],
+    assignment_title: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Generates a personalized study guide and formula vault based on the student's
+    actual problem attempts, errors, and Socratic guidance interactions.
+    """
+    topic_header = assignment_title or "Recent Learning & Practice"
+
+    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        # Mock structured response for testing/dev environments
+        sample_mistakes = []
+        for s in submission_data:
+            if not s.get("is_correct", True):
+                sample_mistakes.append({
+                    "question_text": s.get("question_text", "Sample Question"),
+                    "student_initial_attempt": s.get("submitted_answer", "N/A"),
+                    "underlying_misunderstanding": "Applied operation incorrectly or reversed negative signs during algebraic reduction.",
+                    "takeaway_rule": "Always perform the inverse operation equally to both sides of the equation."
+                })
+
+        if not sample_mistakes:
+            sample_mistakes = [
+                {
+                    "question_text": "Solve 2x + 6 = 14",
+                    "student_initial_attempt": "10",
+                    "underlying_misunderstanding": "Subtracted incorrectly from the right side (14 - 6 = 8, not 10).",
+                    "takeaway_rule": "Double-check basic subtraction before dividing: 14 - 6 = 8."
+                }
+            ]
+
+        return {
+            "title": f"Personalized Study Guide: {topic_header}",
+            "summary": f"Great effort on {topic_header}! You've demonstrated strong conceptual foundations. Review the sign rules and inverse operation steps below to solidify your mastery.",
+            "mastery_score_text": f"{len([s for s in submission_data if s.get('is_correct')])}/{len(submission_data)} Correct",
+            "total_reviewed_questions": len(submission_data),
+            "mistakes": sample_mistakes,
+            "formula_vault": [
+                {
+                    "name": "Linear Equation Isolation Rule",
+                    "latex_formula": "ax + b = c \\implies ax = c - b \\implies x = \\frac{c - b}{a}",
+                    "when_to_use": "Use when isolating a single first-degree variable."
+                },
+                {
+                    "name": "Distributive Property with Negatives",
+                    "latex_formula": "-a(b - c) = -ab + ac",
+                    "when_to_use": "Use when multiplying a negative factor across parentheses."
+                }
+            ],
+            "self_check_questions": [
+                {
+                    "question": "Solve for y: -4y + 12 = 28",
+                    "answer": "-4",
+                    "explanation": "-4y = 28 - 12 = 16 => y = 16 / (-4) = -4"
+                },
+                {
+                    "question": "Simplify: 3(2x - 5) - 2(x + 1)",
+                    "answer": "4x - 17",
+                    "explanation": "6x - 15 - 2x - 2 = 4x - 17"
+                }
+            ]
+        }
+
+    try:
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": PersonalizedStudyGuideResponse,
+                "temperature": 0.3
+            }
+        )
+
+        prompt = f"""You are an elite empathetic AI tutor. Create an individualized, high-impact "Mistake Journal & Formula Vault" Study Guide for student {student_email}.
+
+[TOPIC / CONTEXT]
+{topic_header}
+
+[STUDENT ATTEMPTS & CHAT DATA]
+{submission_data}
+
+TASK:
+1. `title`: Clean, encouraging title (e.g., 'Mastery Study Guide: Quadratic Equations & Roots')
+2. `summary`: 2-3 sentences of positive, actionable feedback analyzing their learning patterns and strengths.
+3. `mastery_score_text`: Summary performance badge text.
+4. `mistakes`: For each question where the student had an initial error or Socratic struggle, diagnose the exact misunderstanding and provide a crisp 1-sentence `takeaway_rule`.
+5. `formula_vault`: 2 to 4 essential mathematical/scientific formulas or algebraic properties needed for this topic, formatted in clean LaTeX syntax.
+6. `self_check_questions`: 2 quick diagnostic check questions with concise step-by-step solutions to allow the student to test their retention."""
+
+        response = await model.generate_content_async(prompt)
+        json_text = get_safe_response_text(response)
+        parsed = PersonalizedStudyGuideResponse.model_validate_json(json_text)
+        data = parsed.model_dump()
+        data["total_reviewed_questions"] = len(submission_data)
+        return data
+    except Exception as e:
+        print(f"Error in generate_personalized_study_guide: {e}")
+        # Fallback study guide
+        return {
+            "title": f"Study Guide & Cheat Sheet: {topic_header}",
+            "summary": "Here is a personalized summary of key rules and problem-solving steps based on your recent practice.",
+            "mastery_score_text": "Review & Practice",
+            "total_reviewed_questions": len(submission_data),
+            "mistakes": [
+                {
+                    "question_text": "Review recent questions",
+                    "student_initial_attempt": "Various attempts",
+                    "underlying_misunderstanding": "Intermediate arithmetic or sign operations.",
+                    "takeaway_rule": "Always verify each step before proceeding to the final calculation."
+                }
+            ],
+            "formula_vault": [
+                {
+                    "name": "General Algebraic Balance",
+                    "latex_formula": "f(x) = g(x) \\implies f(x) \\pm c = g(x) \\pm c",
+                    "when_to_use": "Apply the exact same operation to both sides of the equal sign."
+                }
+            ],
+            "self_check_questions": [
+                {
+                    "question": "What is the first step in solving 3x - 7 = 14?",
+                    "answer": "Add 7 to both sides (3x = 21)",
+                    "explanation": "Isolate the variable term first by undoing subtraction with addition."
+                }
+            ]
+        }
+
 
 
 

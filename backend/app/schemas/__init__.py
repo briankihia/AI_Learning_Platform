@@ -30,6 +30,13 @@ from app.schemas.schemas import (
     InviteUserRequest,
     InviteResultOut,
     GoogleAuthRequest,
+    RemediationGenerateRequest,
+    MistakeJournalEntry,
+    FormulaEntry,
+    SelfCheckQuestion,
+    PersonalizedStudyGuideOut,
+    StudyGuideRequest,
+    StudyGuideSummaryOut,
 )
 
 __all__ = [
@@ -64,5 +71,12 @@ __all__ = [
     "InviteUserRequest",
     "InviteResultOut",
     "GoogleAuthRequest",
+    "RemediationGenerateRequest",
+    "MistakeJournalEntry",
+    "FormulaEntry",
+    "SelfCheckQuestion",
+    "PersonalizedStudyGuideOut",
+    "StudyGuideRequest",
+    "StudyGuideSummaryOut",
 ]
 

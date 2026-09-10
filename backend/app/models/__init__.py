@@ -6,6 +6,7 @@ from app.models.models import (
     Question,
     Submission,
     SocraticChatState,
+    StudyGuide,
 )
 
 __all__ = [
@@ -16,4 +17,6 @@ __all__ = [
     "Question",
     "Submission",
     "SocraticChatState",
+    "StudyGuide",
 ]
+

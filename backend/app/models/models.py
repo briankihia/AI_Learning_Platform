@@ -1,4 +1,5 @@
 from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
 import uuid
 from decimal import Decimal
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
@@ -61,6 +62,9 @@ class Assignment(HasWorkspace, SQLModel, table=True):
     feedback_mode: str = Field(default="INSTANT_SOCRATIC")  # INSTANT_SOCRATIC, EXAM_MODE
     ai_rigor: str = Field(default="COACHING")  # STRICT, COACHING, LENIENT
     is_published: bool = Field(default=False)
+    assigned_student_emails: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
+    is_remediation: bool = Field(default=False)
+    remediation_cluster_name: Optional[str] = Field(default=None)
 
     workspace: Workspace = Relationship(back_populates="assignments")
     creator: User = Relationship(back_populates="created_assignments")
@@ -74,6 +78,7 @@ class Question(SQLModel, table=True):
     question_text: str
     correct_answer: str
     step_by_step_solution: List[str] = Field(sa_column=Column(JSON))  # List of steps
+    is_study_guide_self_check: bool = Field(default=False)
 
     assignment: Assignment = Relationship(back_populates="questions")
     submissions: List["Submission"] = Relationship(back_populates="question")
@@ -103,3 +108,20 @@ class SocraticChatState(HasWorkspace, SQLModel, table=True):
     workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
 
     submission: Submission = Relationship(back_populates="chat_state")
+
+class StudyGuide(HasWorkspace, SQLModel, table=True):
+    __tablename__ = "study_guides"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    student_id: uuid.UUID = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    assignment_id: Optional[uuid.UUID] = Field(default=None, foreign_key="assignments.id", ondelete="SET NULL", nullable=True)
+    booster_assignment_id: Optional[uuid.UUID] = Field(default=None, foreign_key="assignments.id", ondelete="SET NULL", nullable=True)
+    title: str = Field(index=True)
+    content: Dict[str, Any] = Field(sa_column=Column(JSON))
+    workspace_id: Optional[uuid.UUID] = Field(default=None, foreign_key="workspaces.id", nullable=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    student: Optional[User] = Relationship()
+    assignment: Optional[Assignment] = Relationship(sa_relationship_kwargs={"foreign_keys": "[StudyGuide.assignment_id]"})
+

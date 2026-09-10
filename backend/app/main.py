@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import select, SQLModel
+from sqlalchemy import text
 from app.database import engine, async_session_maker
 from app.config import settings
 import app.models  # Ensure all models register on SQLModel.metadata
@@ -14,6 +15,28 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(SQLModel.metadata.create_all)
+            # Ensure new columns exist on assignments table in PostgreSQL / SQLite
+            try:
+                await conn.execute(text("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS assigned_student_emails JSON;"))
+                await conn.execute(text("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS is_remediation BOOLEAN DEFAULT FALSE;"))
+                await conn.execute(text("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS remediation_cluster_name VARCHAR;"))
+                await conn.execute(text("ALTER TABLE questions ADD COLUMN IF NOT EXISTS is_study_guide_self_check BOOLEAN DEFAULT FALSE;"))
+                await conn.execute(text("ALTER TABLE study_guides ADD COLUMN IF NOT EXISTS booster_assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL;"))
+                await conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS study_guides (
+                        id UUID PRIMARY KEY,
+                        student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL,
+                        title VARCHAR NOT NULL,
+                        content JSON NOT NULL,
+                        workspace_id UUID REFERENCES workspaces(id),
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                print("Assignments and study_guides schema verified/migrated successfully.")
+            except Exception as mig_err:
+                print(f"Column/table migration check note: {mig_err}")
         print("Database schema synchronized successfully.")
     except Exception as e:
         print(f"Warning: Database table auto-creation failed: {e}")

@@ -2,10 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from typing import List, Optional
+from datetime import datetime, timezone
 import uuid
 
 from app.database import get_session, async_session_maker
-from app.models import Assignment, Question, Submission, SocraticChatState, User, Workspace, Tier
+from app.models import Assignment, Question, Submission, SocraticChatState, User, Workspace, Tier, StudyGuide
 from app.schemas import (
     AssignmentCreate,
     AssignmentGenerateRequest,
@@ -16,6 +17,10 @@ from app.schemas import (
     ScratchpadRecognizeRequest,
     StalledStudentAlertOut,
     MisconceptionClusterOut,
+    RemediationGenerateRequest,
+    PersonalizedStudyGuideOut,
+    StudyGuideRequest,
+    StudyGuideSummaryOut,
 )
 from app.core.dependencies import get_current_user, require_role, get_current_workspace
 from app.services.parser import (
@@ -24,6 +29,8 @@ from app.services.parser import (
     generate_assignment_from_prompt,
     recognize_handwritten_math,
     synthesize_classwide_misconceptions,
+    generate_remediation_questions_from_cluster,
+    generate_personalized_study_guide,
 )
 
 router = APIRouter(prefix="/api/v1/assignments", tags=["Assignments"])
@@ -176,6 +183,77 @@ async def generate_assignment(
         feedback_mode=db_assignment.feedback_mode,
         ai_rigor=db_assignment.ai_rigor,
         is_published=db_assignment.is_published,
+        assigned_student_emails=db_assignment.assigned_student_emails,
+        is_remediation=db_assignment.is_remediation,
+        remediation_cluster_name=db_assignment.remediation_cluster_name,
+        questions=db_questions,
+        submissions=[]
+    )
+
+@router.post("/remediation/generate", response_model=AssignmentDetailOut, status_code=status.HTTP_201_CREATED)
+async def generate_remediation_assignment(
+    req: RemediationGenerateRequest,
+    current_user: User = Depends(require_role(["Teacher", "SuperAdmin"])),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Generates a targeted 3-question remediation worksheet tailored to break a specific
+    misconception and assigns it to the designated student cohort.
+    """
+    workspace_id = await ensure_user_workspace(current_user, session)
+
+    generated_data = await generate_remediation_questions_from_cluster(
+        misconception_name=req.misconception_name,
+        root_cause=req.root_cause,
+        context_question=req.context_question,
+        recommended_remediation=req.recommended_remediation,
+        grade_level=req.grade_level
+    )
+
+    assignment_title = req.title or f"Remediation: {req.misconception_name}"
+
+    target_emails = [e.strip() for e in req.target_student_emails if e and e.strip()] if req.target_student_emails else None
+
+    db_assignment = Assignment(
+        title=assignment_title,
+        workspace_id=workspace_id,
+        creator_id=current_user.id,
+        feedback_mode=req.feedback_mode,
+        ai_rigor=req.ai_rigor,
+        is_published=True,
+        assigned_student_emails=target_emails,
+        is_remediation=True,
+        remediation_cluster_name=req.misconception_name
+    )
+    session.add(db_assignment)
+    await session.commit()
+    await session.refresh(db_assignment)
+
+    db_questions = []
+    for q in generated_data.questions:
+        db_q = Question(
+            assignment_id=db_assignment.id,
+            question_text=q.question_text,
+            correct_answer=q.correct_answer,
+            step_by_step_solution=q.steps
+        )
+        session.add(db_q)
+        db_questions.append(db_q)
+
+    await session.commit()
+    await session.refresh(db_assignment)
+
+    return AssignmentDetailOut(
+        id=db_assignment.id,
+        title=db_assignment.title,
+        workspace_id=db_assignment.workspace_id,
+        creator_id=db_assignment.creator_id,
+        feedback_mode=db_assignment.feedback_mode,
+        ai_rigor=db_assignment.ai_rigor,
+        is_published=db_assignment.is_published,
+        assigned_student_emails=db_assignment.assigned_student_emails,
+        is_remediation=db_assignment.is_remediation,
+        remediation_cluster_name=db_assignment.remediation_cluster_name,
         questions=db_questions,
         submissions=[]
     )
@@ -192,7 +270,19 @@ async def list_assignments(
     # For others, get_current_workspace dependency automatically sets the workspace_id ContextVar,
     # which appends workspace_id filtration to all SELECT queries
     res = await session.execute(stmt)
-    return res.scalars().all()
+    all_assignments = res.scalars().all()
+
+    # If the user is a WorkspaceStudent, filter to only class-wide or specifically assigned worksheets
+    if current_user.role == "WorkspaceStudent":
+        filtered = []
+        for a in all_assignments:
+            if not a.assigned_student_emails:
+                filtered.append(a)
+            elif current_user.email in a.assigned_student_emails:
+                filtered.append(a)
+        return filtered
+
+    return all_assignments
 
 @router.get("/teacher/dashboard-analytics")
 async def get_teacher_dashboard_analytics(
@@ -555,7 +645,8 @@ async def get_assignment(
                 assignment_id=q.assignment_id,
                 question_text=q.question_text,
                 correct_answer=q.correct_answer,
-                step_by_step_solution=q.step_by_step_solution
+                step_by_step_solution=q.step_by_step_solution,
+                is_study_guide_self_check=getattr(q, "is_study_guide_self_check", False)
             )
             for q in questions
         ],
@@ -704,4 +795,297 @@ async def recognize_scratchpad_math(
     
     result = await recognize_handwritten_math(req.image_base64)
     return result
+
+
+@router.post("/student/study-guide", response_model=PersonalizedStudyGuideOut)
+async def get_or_generate_student_study_guide(
+    assignment_id: Optional[uuid.UUID] = None,
+    force_refresh: bool = False,
+    current_user: User = Depends(get_current_user),
+    workspace: Optional[Workspace] = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Synthesizes or retrieves a cached personalized Mistake Journal & Formula Cheat Sheet
+    for the student. If force_refresh is False and a cached guide exists, returns the cached version.
+    """
+    # 1. Check DB Cache if force_refresh is False
+    if not force_refresh:
+        cache_stmt = select(StudyGuide).where(
+            StudyGuide.student_id == current_user.id,
+            StudyGuide.assignment_id == assignment_id
+        ).order_by(StudyGuide.updated_at.desc())
+        cache_res = await session.execute(cache_stmt)
+        cached_guide = cache_res.scalars().first()
+        if cached_guide and cached_guide.content:
+            content = dict(cached_guide.content)
+            content["id"] = cached_guide.id
+            content["assignment_id"] = cached_guide.assignment_id
+            content["booster_assignment_id"] = cached_guide.booster_assignment_id
+            content["created_at"] = cached_guide.created_at
+            content["updated_at"] = cached_guide.updated_at
+            return content
+
+    assignment_title = None
+    if assignment_id:
+        assignment = await session.get(Assignment, assignment_id)
+        if assignment:
+            assignment_title = assignment.title
+
+    # Query questions and student's submissions
+    if assignment_id:
+        q_stmt = select(Question).where(Question.assignment_id == assignment_id)
+    else:
+        # Pull recent submissions across user's workspace
+        if current_user.workspace_id:
+            a_stmt = select(Assignment.id).where(Assignment.workspace_id == current_user.workspace_id)
+            a_res = await session.execute(a_stmt)
+            assign_ids = a_res.scalars().all()
+            if assign_ids:
+                q_stmt = select(Question).where(Question.assignment_id.in_(assign_ids))
+            else:
+                q_stmt = select(Question).where(Question.id == uuid.uuid4())  # empty
+        else:
+            q_stmt = select(Question)
+
+    q_res = await session.execute(q_stmt)
+    questions = q_res.scalars().all()
+    q_map = {q.id: q for q in questions}
+
+    if not questions:
+        # Generate starter guide
+        guide = await generate_personalized_study_guide(
+            student_email=current_user.email,
+            submission_data=[],
+            assignment_title=assignment_title
+        )
+    else:
+        # Fetch student's submissions for these questions
+        sub_stmt = select(Submission).where(
+            Submission.student_id == current_user.id,
+            Submission.question_id.in_([q.id for q in questions])
+        )
+        sub_res = await session.execute(sub_stmt)
+        submissions = sub_res.scalars().all()
+
+        # Fetch Socratic chat states
+        sub_ids = [s.id for s in submissions]
+        chat_states_map = {}
+        if sub_ids:
+            cs_stmt = select(SocraticChatState).where(SocraticChatState.submission_id.in_(sub_ids))
+            cs_res = await session.execute(cs_stmt)
+            for cs in cs_res.scalars().all():
+                chat_states_map[cs.submission_id] = cs
+
+        # Structure data for AI
+        submission_data = []
+        for s in submissions:
+            q = q_map.get(s.question_id)
+            cs = chat_states_map.get(s.id)
+            assistant_notes = []
+            if cs and cs.chat_history:
+                assistant_notes = [m.get("content") for m in cs.chat_history if m.get("role") in ["assistant", "teacher"]]
+
+            submission_data.append({
+                "question_text": q.question_text if q else "Math Question",
+                "correct_answer": q.correct_answer if q else "",
+                "submitted_answer": s.submitted_answer,
+                "is_correct": s.is_correct,
+                "socratic_dialogue_hints": assistant_notes
+            })
+
+        # If student has questions in assignment but hasn't submitted all, include questions
+        for q in questions:
+            if not any(s.question_id == q.id for s in submissions):
+                submission_data.append({
+                    "question_text": q.question_text,
+                    "correct_answer": q.correct_answer,
+                    "submitted_answer": "Not attempted yet",
+                    "is_correct": False,
+                    "socratic_dialogue_hints": []
+                })
+
+        guide = await generate_personalized_study_guide(
+            student_email=current_user.email,
+            submission_data=submission_data,
+            assignment_title=assignment_title
+        )
+
+    # 2. Check for existing study guide record to link or create a dedicated standalone booster assignment
+    existing_stmt = select(StudyGuide).where(
+        StudyGuide.student_id == current_user.id,
+        StudyGuide.assignment_id == assignment_id
+    )
+    existing_res = await session.execute(existing_stmt)
+    existing = existing_res.scalars().first()
+
+    booster_assign_id = None
+    if guide.get("self_check_questions"):
+        # Check if an existing booster assignment was already linked
+        booster_assignment = None
+        if existing and existing.booster_assignment_id:
+            booster_assignment = await session.get(Assignment, existing.booster_assignment_id)
+
+        booster_title = f"🎯 Booster Practice: {guide.get('title', assignment_title or 'Personalized Study')}"
+        if not booster_assignment:
+            booster_assignment = Assignment(
+                title=booster_title,
+                workspace_id=current_user.workspace_id,
+                creator_id=current_user.id,
+                feedback_mode="INSTANT_SOCRATIC",
+                ai_rigor="BALANCED",
+                is_published=True,
+                is_remediation=True,
+                remediation_cluster_name="Study Guide Booster",
+                assigned_student_emails=[current_user.email]
+            )
+            session.add(booster_assignment)
+            await session.commit()
+            await session.refresh(booster_assignment)
+        else:
+            booster_assignment.title = booster_title
+            booster_assignment.assigned_student_emails = [current_user.email]
+            session.add(booster_assignment)
+            await session.commit()
+
+        booster_assign_id = booster_assignment.id
+
+        # Insert self-check questions exclusively into this standalone booster assignment
+        existing_q_stmt = select(Question).where(Question.assignment_id == booster_assign_id)
+        existing_q_res = await session.execute(existing_q_stmt)
+        existing_questions = existing_q_res.scalars().all()
+        existing_texts = {q.question_text.strip().lower() for q in existing_questions}
+
+        for sc in guide.get("self_check_questions", []):
+            q_text = sc.get("question", "").strip()
+            if q_text and q_text.lower() not in existing_texts:
+                new_q = Question(
+                    assignment_id=booster_assign_id,
+                    question_text=q_text,
+                    correct_answer=sc.get("answer", ""),
+                    step_by_step_solution=[sc.get("explanation", "")],
+                    is_study_guide_self_check=True
+                )
+                session.add(new_q)
+                existing_texts.add(q_text.lower())
+        await session.commit()
+
+    # 3. Save or update in StudyGuide table
+    now_utc = datetime.utcnow()
+    if existing:
+        existing.title = guide.get("title", f"Study Guide: {assignment_title or 'Overall Practice'}")
+        existing.content = guide
+        existing.updated_at = now_utc
+        if booster_assign_id:
+            existing.booster_assignment_id = booster_assign_id
+        session.add(existing)
+        await session.commit()
+        await session.refresh(existing)
+        saved_id = existing.id
+        created_at = existing.created_at
+        updated_at = existing.updated_at
+        booster_id = existing.booster_assignment_id
+    else:
+        new_guide = StudyGuide(
+            student_id=current_user.id,
+            assignment_id=assignment_id,
+            booster_assignment_id=booster_assign_id,
+            title=guide.get("title", f"Study Guide: {assignment_title or 'Overall Practice'}"),
+            content=guide,
+            workspace_id=current_user.workspace_id,
+            created_at=now_utc,
+            updated_at=now_utc
+        )
+        session.add(new_guide)
+        await session.commit()
+        await session.refresh(new_guide)
+        saved_id = new_guide.id
+        created_at = new_guide.created_at
+        updated_at = new_guide.updated_at
+        booster_id = new_guide.booster_assignment_id
+
+    guide["id"] = saved_id
+    guide["assignment_id"] = assignment_id
+    guide["booster_assignment_id"] = booster_id
+    guide["created_at"] = created_at
+    guide["updated_at"] = updated_at
+    return guide
+
+
+@router.get("/student/study-guides", response_model=List[StudyGuideSummaryOut])
+async def list_student_study_guides(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Lists all saved study guides for the current student.
+    """
+    stmt = select(StudyGuide).where(StudyGuide.student_id == current_user.id).order_by(StudyGuide.updated_at.desc())
+    res = await session.execute(stmt)
+    guides = res.scalars().all()
+
+    assign_ids = [g.assignment_id for g in guides if g.assignment_id]
+    assign_map = {}
+    if assign_ids:
+        a_stmt = select(Assignment).where(Assignment.id.in_(assign_ids))
+        a_res = await session.execute(a_stmt)
+        for a in a_res.scalars().all():
+            assign_map[a.id] = a.title
+
+    results = []
+    for g in guides:
+        total_q = 0
+        if isinstance(g.content, dict):
+            total_q = g.content.get("total_reviewed_questions", 0)
+        results.append(StudyGuideSummaryOut(
+            id=g.id,
+            title=g.title,
+            assignment_id=g.assignment_id,
+            assignment_title=assign_map.get(g.assignment_id),
+            booster_assignment_id=g.booster_assignment_id,
+            created_at=g.created_at,
+            updated_at=g.updated_at,
+            total_reviewed_questions=total_q
+        ))
+    return results
+
+
+@router.get("/student/study-guides/{guide_id}", response_model=PersonalizedStudyGuideOut)
+async def get_saved_study_guide(
+    guide_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Retrieves a specific saved study guide.
+    """
+    guide = await session.get(StudyGuide, guide_id)
+    if not guide or guide.student_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study guide not found")
+    content = dict(guide.content)
+    content["id"] = guide.id
+    content["assignment_id"] = guide.assignment_id
+    content["booster_assignment_id"] = guide.booster_assignment_id
+    content["created_at"] = guide.created_at
+    content["updated_at"] = guide.updated_at
+    return content
+
+
+@router.delete("/student/study-guides/{guide_id}")
+async def delete_saved_study_guide(
+    guide_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Deletes a saved study guide for the current student.
+    """
+    guide = await session.get(StudyGuide, guide_id)
+    if not guide or guide.student_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study guide not found")
+    await session.delete(guide)
+    await session.commit()
+    return {"message": "Study guide deleted successfully"}
+
+
 

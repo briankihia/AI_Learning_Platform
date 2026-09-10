@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
 from pydantic import BaseModel, Field
@@ -79,6 +80,7 @@ class QuestionCreate(BaseModel):
     question_text: str
     correct_answer: str
     step_by_step_solution: List[str]
+    is_study_guide_self_check: bool = False
 
 class QuestionOut(BaseModel):
     id: uuid.UUID
@@ -86,6 +88,7 @@ class QuestionOut(BaseModel):
     question_text: str
     correct_answer: str
     step_by_step_solution: List[str]
+    is_study_guide_self_check: bool = False
 
     class Config:
         from_attributes = True
@@ -117,6 +120,9 @@ class AssignmentOut(BaseModel):
     feedback_mode: str
     ai_rigor: str
     is_published: bool
+    assigned_student_emails: Optional[List[str]] = None
+    is_remediation: bool = False
+    remediation_cluster_name: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -228,5 +234,64 @@ class GoogleAuthRequest(BaseModel):
     credential: str = Field(..., description="Google ID Token (JWT) from Google One Tap / Sign-In")
     role: Optional[str] = Field(default="WorkspaceStudent", description="Role to assign if new user is created")
     workspace_id: Optional[uuid.UUID] = Field(default=None, description="Workspace to attach if new user is created")
+
+# Targeted Remediation Generator Schemas
+class RemediationGenerateRequest(BaseModel):
+    misconception_name: str = Field(..., description="Name of the detected misconception")
+    root_cause: str = Field(..., description="Underlying pedagogical flaw / root cause")
+    context_question: str = Field(..., description="Original problem statement where errors occurred")
+    recommended_remediation: str = Field(..., description="Actionable remediation strategy")
+    target_student_emails: List[str] = Field(default=[], description="List of student emails to assign this remediation worksheet to")
+    title: Optional[str] = Field(default=None, description="Optional custom worksheet title")
+    grade_level: str = Field(default="High School", description="Grade level")
+    feedback_mode: str = Field(default="INSTANT_SOCRATIC", description="INSTANT_SOCRATIC or EXAM_MODE")
+    ai_rigor: str = Field(default="COACHING", description="STRICT, COACHING, or LENIENT")
+
+# Personalized Study Guide & Formula Vault Schemas
+class MistakeJournalEntry(BaseModel):
+    question_text: str
+    student_initial_attempt: str
+    underlying_misunderstanding: str
+    takeaway_rule: str
+
+class FormulaEntry(BaseModel):
+    name: str
+    latex_formula: str
+    when_to_use: str
+
+class SelfCheckQuestion(BaseModel):
+    question: str
+    answer: str
+    explanation: str
+
+class StudyGuideRequest(BaseModel):
+    assignment_id: Optional[uuid.UUID] = Field(default=None, description="Optional assignment ID to focus on")
+    force_refresh: bool = Field(default=False, description="If True, re-generates study guide from AI instead of using cached version")
+
+class StudyGuideSummaryOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    assignment_id: Optional[uuid.UUID] = None
+    assignment_title: Optional[str] = None
+    booster_assignment_id: Optional[uuid.UUID] = None
+    created_at: datetime
+    updated_at: datetime
+    total_reviewed_questions: int = 0
+
+class PersonalizedStudyGuideOut(BaseModel):
+    id: Optional[uuid.UUID] = None
+    assignment_id: Optional[uuid.UUID] = None
+    booster_assignment_id: Optional[uuid.UUID] = None
+    title: str
+    summary: str
+    mastery_score_text: str
+    total_reviewed_questions: int
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    mistakes: List[MistakeJournalEntry] = []
+    formula_vault: List[FormulaEntry] = []
+    self_check_questions: List[SelfCheckQuestion] = []
+
+
 
 

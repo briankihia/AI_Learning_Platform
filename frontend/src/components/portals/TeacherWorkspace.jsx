@@ -27,7 +27,8 @@ import {
   Radio,
   UserPlus,
   Mail,
-  Key
+  Key,
+  Zap
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -87,6 +88,15 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
   const [sendingHint, setSendingHint] = useState(false);
   const [hintSuccess, setHintSuccess] = useState("");
   const [copiedRemediationId, setCopiedRemediationId] = useState(null);
+
+  // 1-Click Targeted Remediation Assignment State
+  const [remediationModalCluster, setRemediationModalCluster] = useState(null);
+  const [remediationTitle, setRemediationTitle] = useState("");
+  const [remediationGradeLevel, setRemediationGradeLevel] = useState("High School");
+  const [selectedCohort, setSelectedCohort] = useState([]);
+  const [generatingRemediation, setGeneratingRemediation] = useState(false);
+  const [remediationSuccessMsg, setRemediationSuccessMsg] = useState("");
+  const [remediationError, setRemediationError] = useState("");
 
   // Student Credit Management State
   const [studentCredits, setStudentCredits] = useState([]);
@@ -337,6 +347,59 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
       setSelectedSubmissionChat(state);
     } catch (err) {
       setError("No chat history available for this submission.");
+    }
+  };
+
+  const handleOpenRemediationModal = (cluster) => {
+    setRemediationModalCluster(cluster);
+    setRemediationTitle(`Remediation: ${cluster.misconception_name}`);
+    setSelectedCohort(cluster.affected_students || []);
+    setRemediationGradeLevel(gradeLevel || "High School");
+    setRemediationError("");
+    setRemediationSuccessMsg("");
+  };
+
+  const handleToggleCohortStudent = (email) => {
+    setSelectedCohort((prev) =>
+      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    );
+  };
+
+  const handleSelectAllCohort = () => {
+    if (!remediationModalCluster) return;
+    setSelectedCohort(remediationModalCluster.affected_students || []);
+  };
+
+  const handleDeselectAllCohort = () => {
+    setSelectedCohort([]);
+  };
+
+  const handleGenerateRemediation = async (e) => {
+    e.preventDefault();
+    if (!remediationModalCluster) return;
+    setGeneratingRemediation(true);
+    setRemediationError("");
+    setRemediationSuccessMsg("");
+
+    try {
+      const created = await api.assignments.generateRemediation(
+        remediationModalCluster.misconception_name,
+        remediationModalCluster.root_cause,
+        remediationModalCluster.question_text,
+        remediationModalCluster.recommended_remediation,
+        selectedCohort,
+        remediationTitle.trim() || undefined,
+        remediationGradeLevel
+      );
+
+      setRemediationSuccessMsg(
+        `Targeted worksheet "${created.title}" successfully created with 3 diagnostic questions and assigned to ${selectedCohort.length} student(s)!`
+      );
+      await loadData();
+    } catch (err) {
+      setRemediationError(err.message || "Failed to generate remediation worksheet.");
+    } finally {
+      setGeneratingRemediation(false);
     }
   };
 
@@ -1166,6 +1229,18 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                             {cluster.recommended_remediation}
                           </p>
                         </div>
+
+                        {/* 1-Click Targeted Remediation CTA */}
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRemediationModal(cluster)}
+                            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer hover:shadow-sm"
+                          >
+                            <Zap className="w-3.5 h-3.5 text-amber-300" />
+                            <span>Generate 3-Question Remediation</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1610,6 +1685,200 @@ export const TeacherWorkspace = ({ tab, onChangeTab }) => {
                             ) : (
                               <>
                                 <Send className="w-3.5 h-3.5" /> Enroll & Send Credentials
+                              </>
+                            )}
+                          </PrimaryButton>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Targeted Remediation Generator Modal */}
+              {remediationModalCluster && (
+                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+                  <div className="bg-white rounded-2xl p-5 sm:p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+                    <div className="flex justify-between items-start border-b border-slate-100 pb-3">
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                          <Zap className="w-4 h-4 text-amber-300" />
+                        </div>
+                        <div>
+                          <h3 className="font-bold text-slate-900 text-sm">Generate Targeted Remediation</h3>
+                          <p className="text-[11px] text-slate-500">AI-curated 3-question booster worksheet assigned to affected cohort</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setRemediationModalCluster(null);
+                          setRemediationSuccessMsg("");
+                          setRemediationError("");
+                        }}
+                        className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {remediationSuccessMsg ? (
+                      <div className="space-y-4 py-3">
+                        <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs space-y-2">
+                          <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
+                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                            Worksheet Created & Assigned!
+                          </div>
+                          <p className="leading-relaxed text-emerald-800">{remediationSuccessMsg}</p>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                          <SecondaryButton
+                            type="button"
+                            onClick={() => {
+                              setRemediationModalCluster(null);
+                              setRemediationSuccessMsg("");
+                            }}
+                            className="text-xs"
+                          >
+                            Close
+                          </SecondaryButton>
+                          <PrimaryButton
+                            type="button"
+                            onClick={() => {
+                              setRemediationModalCluster(null);
+                              setRemediationSuccessMsg("");
+                              if (onChangeTab) onChangeTab("assignments");
+                            }}
+                            className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+                          >
+                            View in Assignments Tab
+                          </PrimaryButton>
+                        </div>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleGenerateRemediation} className="space-y-4">
+                        {remediationError && (
+                          <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{remediationError}</span>
+                          </div>
+                        )}
+
+                        {/* Misconception Context Summary */}
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
+                          <div>
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Target Misconception</span>
+                            <span className="font-bold text-slate-900">{remediationModalCluster.misconception_name}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Root Cause Flaw</span>
+                            <p className="text-slate-600 leading-relaxed mt-0.5">{remediationModalCluster.root_cause}</p>
+                          </div>
+                        </div>
+
+                        {/* Title & Grade Level Input */}
+                        <div className="space-y-3">
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 block mb-1">Worksheet Title</label>
+                            <input
+                              type="text"
+                              required
+                              value={remediationTitle}
+                              onChange={(e) => setRemediationTitle(e.target.value)}
+                              placeholder="e.g. Remediation: Sign Rules Booster"
+                              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-100"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 block mb-1">Target Grade Level</label>
+                            <select
+                              value={remediationGradeLevel}
+                              onChange={(e) => setRemediationGradeLevel(e.target.value)}
+                              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="Middle School">Middle School</option>
+                              <option value="High School">High School</option>
+                              <option value="College">College / Undergraduate</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Student Cohort Selection */}
+                        <div className="space-y-2">
+                          <div className="flex justify-between items-center">
+                            <label className="text-xs font-semibold text-slate-700">
+                              Assigned Student Cohort ({selectedCohort.length} selected)
+                            </label>
+                            <div className="flex gap-2 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={handleSelectAllCohort}
+                                className="text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer"
+                              >
+                                Select All
+                              </button>
+                              <span className="text-slate-300">|</span>
+                              <button
+                                type="button"
+                                onClick={handleDeselectAllCohort}
+                                className="text-slate-500 hover:text-slate-700 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 max-h-36 overflow-y-auto space-y-1.5">
+                            {remediationModalCluster.affected_students && remediationModalCluster.affected_students.length > 0 ? (
+                              remediationModalCluster.affected_students.map((email) => {
+                                const isChecked = selectedCohort.includes(email);
+                                return (
+                                  <label
+                                    key={email}
+                                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                      isChecked ? "bg-indigo-50/80 text-indigo-900 font-semibold" : "hover:bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() => handleToggleCohortStudent(email)}
+                                      className="rounded text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
+                                    />
+                                    <span className="truncate">{email}</span>
+                                  </label>
+                                );
+                              })
+                            ) : (
+                              <p className="text-[11px] text-slate-400 text-center py-2">No students currently linked to this cluster.</p>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-slate-400 block">
+                            Only checked students will see this remediation worksheet in their practice portal.
+                          </span>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                          <SecondaryButton
+                            type="button"
+                            onClick={() => {
+                              setRemediationModalCluster(null);
+                              setRemediationError("");
+                            }}
+                            className="text-xs"
+                          >
+                            Cancel
+                          </SecondaryButton>
+                          <PrimaryButton
+                            type="submit"
+                            disabled={generatingRemediation || selectedCohort.length === 0}
+                            className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5"
+                          >
+                            {generatingRemediation ? (
+                              <span>Synthesizing Questions with AI...</span>
+                            ) : (
+                              <>
+                                <Zap className="w-3.5 h-3.5 text-amber-300" /> Generate & Assign Cohort
                               </>
                             )}
                           </PrimaryButton>

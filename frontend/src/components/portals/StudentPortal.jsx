@@ -11,7 +11,11 @@ import {
   MessageCircle,
   AlertCircle,
   Terminal,
-  Edit2
+  Edit2,
+  BookOpen,
+  Trash2,
+  Clock,
+  History
 } from "lucide-react";
 import { Card } from "../ui/Card";
 import { SubTabs } from "../ui/SubTabs";
@@ -22,6 +26,7 @@ import { CodePlayground } from "../ui/CodePlayground";
 import { MarkdownRenderer } from "../ui/MarkdownRenderer";
 import { ScratchpadCanvas } from "../ui/ScratchpadCanvas";
 import { MathToolbar } from "../ui/MathToolbar";
+import { StudyGuideModal } from "../ui/StudyGuideModal";
 
 
 function SocraticChat({ submissionId, onCorrectAttempt }) {
@@ -193,6 +198,87 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
   const [showPlayground, setShowPlayground] = useState(false);
   const [showScratchpad, setShowScratchpad] = useState(false);
 
+  // Personalized Study Guide State & Vault Cache
+  const [savedStudyGuides, setSavedStudyGuides] = useState([]);
+  const [studyGuideData, setStudyGuideData] = useState(null);
+  const [loadingStudyGuide, setLoadingStudyGuide] = useState(false);
+  const [isRegeneratingGuide, setIsRegeneratingGuide] = useState(false);
+  const [studyGuideError, setStudyGuideError] = useState("");
+
+  const loadSavedStudyGuides = async () => {
+    try {
+      const list = await api.assignments.listSavedStudyGuides();
+      setSavedStudyGuides(list || []);
+    } catch (err) {
+      console.error("Failed to load saved study guides:", err);
+    }
+  };
+
+  const handleGenerateStudyGuide = async (assignmentId = null, forceRefresh = false) => {
+    if (forceRefresh) {
+      setIsRegeneratingGuide(true);
+    } else {
+      setLoadingStudyGuide(true);
+    }
+    setStudyGuideError("");
+    try {
+      const data = await api.assignments.getStudentStudyGuide(assignmentId, forceRefresh);
+      setStudyGuideData(data);
+      await loadSavedStudyGuides();
+    } catch (err) {
+      setStudyGuideError(err.message || "Failed to generate personalized study guide.");
+    } finally {
+      setLoadingStudyGuide(false);
+      setIsRegeneratingGuide(false);
+    }
+  };
+
+  const handleOpenSavedGuide = async (guideId) => {
+    setLoadingStudyGuide(true);
+    setStudyGuideError("");
+    try {
+      const data = await api.assignments.getSavedStudyGuide(guideId);
+      setStudyGuideData(data);
+    } catch (err) {
+      setStudyGuideError(err.message || "Failed to load saved study guide.");
+    } finally {
+      setLoadingStudyGuide(false);
+    }
+  };
+
+  const handleDeleteSavedGuide = async (e, guideId) => {
+    e.stopPropagation();
+    if (!window.confirm("Are you sure you want to remove this saved study guide?")) return;
+    try {
+      await api.assignments.deleteSavedStudyGuide(guideId);
+      setSavedStudyGuides((prev) => prev.filter((g) => g.id !== guideId));
+      if (studyGuideData?.id === guideId) {
+        setStudyGuideData(null);
+      }
+    } catch (err) {
+      setStudyGuideError("Failed to delete study guide.");
+    }
+  };
+
+  const handleLaunchBooster = async (boosterId) => {
+    setLoading(true);
+    try {
+      let target = assignments.find((a) => a.id === boosterId);
+      if (!target) {
+        const updatedList = await api.assignments.list();
+        setAssignments(updatedList || []);
+        target = updatedList?.find((a) => a.id === boosterId);
+      }
+      if (target) {
+        selectAssignment(target);
+        if (onChangeTab) onChangeTab("assignment");
+      }
+    } catch (err) {
+      console.error("Failed to launch booster assignment:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadProgressSummary = async () => {
     try {
@@ -209,6 +295,7 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
       const list = await api.assignments.list();
       setAssignments(list);
       await loadProgressSummary();
+      await loadSavedStudyGuides();
     } catch (err) {
       setError("Failed to load school assignments.");
     } finally {
@@ -300,11 +387,18 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                   onClick={() => selectAssignment(a)}
                   className="p-5 hover:bg-slate-50/50 cursor-pointer flex items-center justify-between transition-all duration-200"
                 >
-                  <div>
-                    <h3 className="font-semibold text-slate-800 text-sm">{a.title}</h3>
-                    <p className="text-xs text-slate-400 mt-1">Mode: {a.feedback_mode === "INSTANT_SOCRATIC" ? "Socratic AI Coaching" : "Graded Quiz"}</p>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold text-slate-800 text-sm">{a.title}</h3>
+                      {(a.title?.startsWith("🎯") || a.remediation_cluster_name === "Study Guide Booster") && (
+                        <Pill tone="amber">✨ Study Guide Booster</Pill>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400">Mode: {a.feedback_mode === "INSTANT_SOCRATIC" ? "Socratic AI Coaching" : "Graded Quiz"}</p>
                   </div>
-                  <PrimaryButton>Start Practice</PrimaryButton>
+                  <PrimaryButton className={a.title?.startsWith("🎯") ? "bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold" : ""}>
+                    {a.title?.startsWith("🎯") ? "Practice Booster" : "Start Practice"}
+                  </PrimaryButton>
                 </div>
               ))
             )}
@@ -316,11 +410,16 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
             <div>
               <button
                 onClick={() => setActiveAssignment(null)}
-                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-1.5"
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1 mb-1.5 cursor-pointer"
               >
                 <ArrowLeft className="h-3 w-3" /> Back to Assignment List
               </button>
-              <h1 className="text-base sm:text-lg font-semibold text-slate-900">{activeAssignment.title}</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base sm:text-lg font-semibold text-slate-900">{activeAssignment.title}</h1>
+                {(activeAssignment.title?.startsWith("🎯") || activeAssignment.remediation_cluster_name === "Study Guide Booster") && (
+                  <Pill tone="amber">✨ Booster Practice</Pill>
+                )}
+              </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 Active practice · {questions.length} questions
               </p>
@@ -352,8 +451,43 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
               {/* Question Left Pane */}
               <div className={`${showPlayground ? "lg:col-span-7" : "w-full"} space-y-4`}>
                 <Card className="p-4 sm:p-6">
+                  {/* Quick Question Jump Strip */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-3.5 border-b border-slate-100 no-scrollbar">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">
+                      Jump To:
+                    </span>
+                    {questions.map((q, idx) => {
+                      const st = submissions[q.id];
+                      const isCurrent = idx === currentIdx;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setCurrentIdx(idx)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
+                            isCurrent
+                              ? "bg-indigo-600 text-white shadow-xs scale-105"
+                              : st === "correct"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                              : st === "incorrect"
+                              ? "bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                          }`}
+                          title={`Jump to Question ${idx + 1}`}
+                        >
+                          <span>Q{idx + 1}</span>
+                          {st === "correct" && <CheckCircle2 className="h-3 w-3" />}
+                          {st === "incorrect" && <MessageCircle className="h-3 w-3" />}
+                          {q.is_study_guide_self_check && !st && <Sparkles className="h-2.5 w-2.5 text-amber-500" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-4">
-                    <Pill tone="indigo">Question {currentIdx + 1} of {questions.length}</Pill>
+                    <Pill tone={activeQuestion.is_study_guide_self_check ? "amber" : "indigo"}>
+                      {activeQuestion.is_study_guide_self_check ? "✨ Self-Check" : "Question"} {currentIdx + 1} of {questions.length}
+                    </Pill>
                     
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <button
@@ -392,6 +526,26 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                       )}
                     </div>
                   </div>
+
+                  {/* AI Self-Check Question Branding */}
+                  {activeQuestion.is_study_guide_self_check && (
+                    <div className="mb-4 p-3.5 bg-linear-to-r from-amber-50/90 via-indigo-50/60 to-purple-50/70 border border-amber-200/90 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                      <div className="flex items-start gap-2.5">
+                        <div className="h-7 w-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                          <Sparkles className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-xs text-amber-950">✨ AI Self-Check Practice (From Study Guide)</span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                            Targeted booster problem synthesized from your mistake journal to test retention. You may solve or skip.
+                          </p>
+                        </div>
+                      </div>
+                      <Pill tone="amber">Optional Booster</Pill>
+                    </div>
+                  )}
 
                   {/* Digital Scratchpad Canvas */}
                   <ScratchpadCanvas
@@ -496,6 +650,34 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
 
           {tab === "progress" && (
             <div className="space-y-6">
+              {/* Personalized Study Guide & Formula Vault Banner */}
+              <div className="bg-linear-to-r from-indigo-900 via-indigo-800 to-blue-900 text-white rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-5 w-5 text-amber-300" />
+                    <h3 className="font-bold text-base text-white">Smart Mistake Journal & Formula Cheat Sheet</h3>
+                  </div>
+                  <p className="text-xs text-indigo-200 max-w-xl">
+                    AI synthesizes your problem attempts, mistake diagnoses, and Socratic hints into a personalized Markdown & KaTeX study packet ready to print or copy.
+                  </p>
+                </div>
+                <PrimaryButton
+                  onClick={() => handleGenerateStudyGuide(activeAssignment?.id || null)}
+                  disabled={loadingStudyGuide}
+                  className="bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs shrink-0 flex items-center gap-1.5 shadow-sm"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {loadingStudyGuide ? "Generating AI Guide..." : "Generate My Study Guide"}
+                </PrimaryButton>
+              </div>
+
+              {studyGuideError && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{studyGuideError}</span>
+                </div>
+              )}
+
               {/* Top Overview Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Card className="p-4 bg-indigo-50/50 border border-indigo-100">
@@ -544,7 +726,9 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium">
-                        {progressSummary.assignment_summaries.map((a) => (
+                        {progressSummary.assignment_summaries.map((a) => {
+                          const existingGuide = savedStudyGuides.find(g => g.assignment_id === a.assignment_id);
+                          return (
                           <tr key={a.assignment_id} className="hover:bg-slate-50/50">
                             <td className="py-3 text-slate-800 font-semibold">{a.title}</td>
                             <td className="py-3">
@@ -566,24 +750,124 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                               </Pill>
                             </td>
                             <td className="py-3 text-right">
-                              <PrimaryButton
-                                onClick={() => {
-                                  const fullAssignment = assignments.find(item => item.id === a.assignment_id);
-                                  if (fullAssignment) selectAssignment(fullAssignment);
-                                  if (onChangeTab) onChangeTab("assignment");
-                                }}
-                                className="px-2.5 py-1 text-[10px]"
-                              >
-                                {a.status === "Completed" ? "Review Practice" : a.status === "In Progress" ? "Continue Practice" : "Start Practice"}
-                              </PrimaryButton>
+                              <div className="flex items-center justify-end gap-1.5">
+                                {existingGuide ? (
+                                  <SecondaryButton
+                                    onClick={() => handleOpenSavedGuide(existingGuide.id)}
+                                    disabled={loadingStudyGuide}
+                                    className="px-2 py-1 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                    title="View saved study guide"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-600" /> Saved Guide
+                                  </SecondaryButton>
+                                ) : (
+                                  <SecondaryButton
+                                    onClick={() => handleGenerateStudyGuide(a.assignment_id)}
+                                    disabled={loadingStudyGuide}
+                                    className="px-2 py-1 text-[10px]"
+                                    title="Generate Study Guide for this worksheet"
+                                  >
+                                    <BookOpen className="h-3 w-3 mr-1 text-indigo-600" /> Guide
+                                  </SecondaryButton>
+                                )}
+                                <PrimaryButton
+                                  onClick={() => {
+                                    const fullAssignment = assignments.find(item => item.id === a.assignment_id);
+                                    if (fullAssignment) selectAssignment(fullAssignment);
+                                    if (onChangeTab) onChangeTab("assignment");
+                                  }}
+                                  className="px-2.5 py-1 text-[10px]"
+                                >
+                                  {a.status === "Completed" ? "Review" : a.status === "In Progress" ? "Continue" : "Start"}
+                                </PrimaryButton>
+                              </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
                 )}
               </Card>
+
+              {/* Saved Study Guides Vault */}
+              {savedStudyGuides.length > 0 && (
+                <Card className="p-5 border border-indigo-100 bg-linear-to-b from-white to-indigo-50/20">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                        <History className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-slate-900 text-sm">Saved Study Guides Vault</h3>
+                        <p className="text-[11px] text-slate-500">Access and export previously generated mistake journals and formula sheets</p>
+                      </div>
+                    </div>
+                    <Pill tone="indigo">{savedStudyGuides.length} Saved</Pill>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+                    {savedStudyGuides.map((g) => (
+                      <div
+                        key={g.id}
+                        onClick={() => handleOpenSavedGuide(g.id)}
+                        className="bg-white border border-slate-200 rounded-xl p-3.5 hover:border-indigo-400 hover:shadow-xs transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <BookOpen className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                            <span className="font-semibold text-slate-800 text-xs truncate group-hover:text-indigo-600 transition-colors">
+                              {g.title}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                            <span className="flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              {new Date(g.updated_at).toLocaleDateString()}
+                            </span>
+                            <span>•</span>
+                            <span>{g.total_reviewed_questions || 0} questions</span>
+                            {g.assignment_title && (
+                              <>
+                                <span>•</span>
+                                <span className="text-slate-600 truncate max-w-[120px]">{g.assignment_title}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {g.booster_assignment_id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleLaunchBooster(g.booster_assignment_id);
+                              }}
+                              className="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Start interactive booster practice"
+                            >
+                              <Sparkles className="h-3 w-3 text-amber-500" /> Booster
+                            </button>
+                          )}
+                          <span className="text-[11px] font-semibold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
+                            Open &rarr;
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteSavedGuide(e, g.id)}
+                            className="text-slate-300 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-colors ml-1 cursor-pointer"
+                            title="Delete saved study guide"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
 
               {/* Active Assignment Question-by-Question Checklist (if selected) */}
               {activeAssignment && questions.length > 0 && (
@@ -604,9 +888,14 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
                           className="px-6 py-4 flex items-center justify-between gap-4"
                         >
                           <div className="min-w-0">
-                            <p className="text-[10px] font-semibold text-slate-400 mb-0.5">
-                              QUESTION {idx + 1}
-                            </p>
+                            <div className="flex items-center gap-1.5 mb-0.5">
+                              <p className="text-[10px] font-semibold text-slate-400">
+                                QUESTION {idx + 1}
+                              </p>
+                              {question.is_study_guide_self_check && (
+                                <Pill tone="amber">✨ Study Guide Booster</Pill>
+                              )}
+                            </div>
                             <p className="text-sm font-medium text-slate-700 truncate">
                               {question.question_text}
                             </p>
@@ -631,6 +920,17 @@ export const StudentPortal = ({ tab, onChangeTab }) => {
             </div>
           )}
         </>
+      )}
+
+      {/* Personalized Study Guide & Formula Vault Modal */}
+      {studyGuideData && (
+        <StudyGuideModal
+          guide={studyGuideData}
+          onClose={() => setStudyGuideData(null)}
+          onRegenerate={(assignmentId) => handleGenerateStudyGuide(assignmentId, true)}
+          onLaunchBooster={handleLaunchBooster}
+          isRegenerating={isRegeneratingGuide}
+        />
       )}
     </div>
   );

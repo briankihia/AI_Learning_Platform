@@ -442,6 +442,75 @@ export const api = {
       }
       return res.json();
     },
+
+    generateRemediation: async (misconceptionName, rootCause, contextQuestion, recommendedRemediation, targetStudentEmails = [], title = null, gradeLevel = "High School") => {
+      const res = await fetch(`${API_BASE_URL}/assignments/remediation/generate`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          misconception_name: misconceptionName,
+          root_cause: rootCause,
+          context_question: contextQuestion,
+          recommended_remediation: recommendedRemediation,
+          target_student_emails: targetStudentEmails,
+          title: title,
+          grade_level: gradeLevel,
+        }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to generate targeted remediation worksheet");
+      }
+      return res.json();
+    },
+
+    getStudentStudyGuide: async (assignmentId = null, forceRefresh = false) => {
+      let url = `${API_BASE_URL}/assignments/student/study-guide`;
+      const params = new URLSearchParams();
+      if (assignmentId && assignmentId !== "ALL") {
+        params.append("assignment_id", assignmentId);
+      }
+      if (forceRefresh) {
+        params.append("force_refresh", "true");
+      }
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const res = await fetch(`${url}${qs}`, {
+        method: "POST",
+        headers: getHeaders(),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(formatApiError(error) || "Failed to generate personalized study guide");
+      }
+      return res.json();
+    },
+
+    listSavedStudyGuides: async () => {
+      const res = await fetch(`${API_BASE_URL}/assignments/student/study-guides`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load saved study guides");
+      return res.json();
+    },
+
+    getSavedStudyGuide: async (guideId) => {
+      const res = await fetch(`${API_BASE_URL}/assignments/student/study-guides/${guideId}`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to load study guide details");
+      return res.json();
+    },
+
+    deleteSavedStudyGuide: async (guideId) => {
+      const res = await fetch(`${API_BASE_URL}/assignments/student/study-guides/${guideId}`, {
+        method: "DELETE",
+        headers: getHeaders(),
+      });
+      if (!res.ok) throw new Error("Failed to delete study guide");
+      return res.json();
+    },
   },
 
   socratic: {
