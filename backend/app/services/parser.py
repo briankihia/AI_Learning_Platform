@@ -1,10 +1,50 @@
 from io import BytesIO
 import re
+import json
 from typing import List, Any, Dict, Optional
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
+import httpx
 import google.generativeai as genai
 from app.config import settings
+
+def is_mock_mode() -> bool:
+    """Returns True if the system is configured in test/mock mode."""
+    if settings.AI_PROVIDER in ("mock", "test"):
+        return True
+    if settings.AI_PROVIDER != "ollama" and (settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY):
+        return True
+    return False
+
+def clean_json_text(text: str) -> str:
+    """Cleans up markdown fences around JSON responses."""
+    text = text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
+
+
+async def query_ollama_json(prompt: str, temperature: float = 0.2, timeout: float = 90.0) -> str:
+    """Sends a JSON generation request to Ollama."""
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        res = await client.post(
+            f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+            json={
+                "model": settings.OLLAMA_MODEL,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False,
+                "options": {"temperature": temperature}
+            }
+        )
+        data = res.json()
+        raw = data.get("response", "").strip()
+        return clean_json_text(raw)
+
 
 def get_safe_response_text(response: Any) -> str:
     """
@@ -154,7 +194,7 @@ def parse_questions_locally(text: str, question_type: str = "AUTO") -> List[dict
 
 async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> ExtractedQuestionsList:
     """
-    Leverages Google Gemini's Structured Outputs to parse questions and steps. 
+    Leverages Ollama or Google Gemini's Structured Outputs to parse questions and steps. 
     Uses local heuristic preprocessing to minimize token counts.
     """
     local_questions = parse_questions_locally(text, question_type)
@@ -167,7 +207,7 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
             
         compact_text = "\n\n".join(formatted_list)
         
-        if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        if is_mock_mode():
             return ExtractedQuestionsList(
                 questions=[
                     ExtractedQuestion(
@@ -182,15 +222,6 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
                 ]
             )
 
-        model = genai.GenerativeModel(
-            model_name=settings.GEMINI_MODEL,
-            generation_config={
-                "response_mime_type": "application/json",
-                "response_schema": ExtractedQuestionsList,
-                "temperature": 0.1
-            }
-        )
-        
         prompt = (
             f"You are a professional educational parser. You are given a clean list of questions extracted from a worksheet. "
             f"Extract and solve each question into the structured format. "
@@ -200,15 +231,44 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
             f"2. Generate a pedagogical step-by-step solution showing how to solve the question.\n"
             f"3. Do not modify the question text. Keep it exactly as provided.\n\n"
             f"Questions list:\n{compact_text}"
+            f"\nReturn ONLY valid JSON matching this schema: {{\"questions\": [{{\"question_text\": \"...\", \"correct_answer\": \"...\", \"steps\": [\"...\"]}}]}}"
         )
-        
+
+        if settings.AI_PROVIDER == "ollama":
+            try:
+                json_text = await query_ollama_json(prompt, temperature=0.1)
+                return ExtractedQuestionsList.model_validate_json(json_text)
+            except Exception as e:
+                print(f"Ollama parse_questions_from_text fallback note: {e}")
+                return ExtractedQuestionsList(
+                    questions=[
+                        ExtractedQuestion(
+                            question_text=q["question_text"],
+                            correct_answer=q["correct_answer"] or "5",
+                            steps=[
+                                "Step 1: Simplify locally extracted terms",
+                                "Step 2: Solve to find final result"
+                            ]
+                        )
+                        for q in local_questions
+                    ]
+                )
+
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": ExtractedQuestionsList,
+                "temperature": 0.1
+            }
+        )
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         return ExtractedQuestionsList.model_validate_json(json_text)
 
     else:
         # Fallback to parsing full raw text via LLM
-        if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+        if is_mock_mode():
             return ExtractedQuestionsList(
                 questions=[
                     ExtractedQuestion(
@@ -222,6 +282,34 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
                 ]
             )
 
+        prompt = (
+            f"You are a professional educational parser. Extract questions, final correct answers, and step-by-step solutions from the text. "
+            f"Filter the questions based on the desired format: {question_type}. "
+            f"If 'MULTIPLE_CHOICE', only extract questions that have choice options (A, B, C, D) and make the correct answer represent the correct choice letter/text. "
+            f"If 'OPEN_ENDED', extract open-ended/math questions.\n\n"
+            f"Source Text:\n{text}"
+            f"\nReturn ONLY valid JSON matching this schema: {{\"questions\": [{{\"question_text\": \"...\", \"correct_answer\": \"...\", \"steps\": [\"...\"]}}]}}"
+        )
+
+        if settings.AI_PROVIDER == "ollama":
+            try:
+                json_text = await query_ollama_json(prompt, temperature=0.1)
+                return ExtractedQuestionsList.model_validate_json(json_text)
+            except Exception as e:
+                print(f"Ollama raw parse fallback note: {e}")
+                return ExtractedQuestionsList(
+                    questions=[
+                        ExtractedQuestion(
+                            question_text="Solve for x: 2x + 5 = 15",
+                            correct_answer="5",
+                            steps=[
+                                "Subtract 5 from both sides: 2x = 10",
+                                "Divide by 2: x = 5"
+                            ]
+                        )
+                    ]
+                )
+
         model = genai.GenerativeModel(
             model_name=settings.GEMINI_MODEL,
             generation_config={
@@ -230,15 +318,6 @@ async def parse_questions_from_text(text: str, question_type: str = "AUTO") -> E
                 "temperature": 0.1
             }
         )
-        
-        prompt = (
-            f"You are a professional educational parser. Extract questions, final correct answers, and step-by-step solutions from the text. "
-            f"Filter the questions based on the desired format: {question_type}. "
-            f"If 'MULTIPLE_CHOICE', only extract questions that have choice options (A, B, C, D) and make the correct answer represent the correct choice letter/text. "
-            f"If 'OPEN_ENDED', extract open-ended/math questions.\n\n"
-            f"Source Text:\n{text}"
-        )
-
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         return ExtractedQuestionsList.model_validate_json(json_text)
@@ -254,7 +333,7 @@ async def generate_assignment_from_prompt(
     Generates a structured educational assignment with questions, correct answers,
     and step-by-step Socratic solution steps based on user parameters.
     """
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         mock_questions = []
         for i in range(1, num_questions + 1):
             mock_questions.append(
@@ -269,15 +348,6 @@ async def generate_assignment_from_prompt(
             )
         return ExtractedQuestionsList(questions=mock_questions)
 
-    model = genai.GenerativeModel(
-        model_name=settings.GEMINI_MODEL,
-        generation_config={
-            "response_mime_type": "application/json",
-            "response_schema": ExtractedQuestionsList,
-            "temperature": 0.4
-        }
-    )
-
     prompt = (
         f"You are an expert curriculum author creating high-quality educational assignments.\n"
         f"Generate exactly {num_questions} original questions on the topic '{topic}'.\n"
@@ -288,8 +358,37 @@ async def generate_assignment_from_prompt(
         f"1. Clear, precise question statement (include units or math notation where appropriate).\n"
         f"2. Exact final correct answer.\n"
         f"3. Comprehensive, 2-4 step chronological solution guide to facilitate Socratic tutoring.\n"
+        f"\nReturn ONLY valid JSON matching this schema: {{\"questions\": [{{\"question_text\": \"...\", \"correct_answer\": \"...\", \"steps\": [\"...\"]}}]}}"
     )
 
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            json_text = await query_ollama_json(prompt, temperature=0.4)
+            return ExtractedQuestionsList.model_validate_json(json_text)
+        except Exception as e:
+            print(f"Ollama generate_assignment fallback note: {e}")
+            mock_questions = []
+            for i in range(1, num_questions + 1):
+                mock_questions.append(
+                    ExtractedQuestion(
+                        question_text=f"[{topic} - Q{i}] Solve: {i}x + {i*2} = {i*10}",
+                        correct_answer=str(8),
+                        steps=[
+                            f"Step 1: Subtract {i*2} from both sides to isolate term: {i}x = {i*8}",
+                            f"Step 2: Divide both sides by {i} to solve for x: x = 8"
+                        ]
+                    )
+                )
+            return ExtractedQuestionsList(questions=mock_questions)
+
+    model = genai.GenerativeModel(
+        model_name=settings.GEMINI_MODEL,
+        generation_config={
+            "response_mime_type": "application/json",
+            "response_schema": ExtractedQuestionsList,
+            "temperature": 0.4
+        }
+    )
     response = await model.generate_content_async(prompt)
     json_text = get_safe_response_text(response)
     return ExtractedQuestionsList.model_validate_json(json_text)
@@ -311,26 +410,53 @@ async def recognize_handwritten_math(image_base64_or_data_url: str) -> dict:
     except Exception as e:
         return {"latex": "", "text": f"Invalid image encoding: {e}", "success": False}
 
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         return {
             "latex": "3x^2 + 5 = 17",
             "text": "3x^2 + 5 = 17",
             "success": True
         }
 
+    prompt = (
+        "You are an expert mathematical handwriting recognition engine.\n"
+        "Examine this handwritten canvas image and transcribe the mathematical formulas, "
+        "numbers, expressions, or reasoning into clean LaTeX and plain text.\n\n"
+        "Rules:\n"
+        "1. Output ONLY the recognized math expression (e.g. `3x + 5 = 20` or `\\frac{a}{b} = \\sqrt{c}`).\n"
+        "2. If multiple lines exist, separate them with standard newlines.\n"
+        "3. Do NOT include markdown code fences (like ```), markdown conversational filler, or commentary.\n"
+        "4. If no legible math or text is found, output: [Empty scratchpad]."
+    )
+
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                res = await client.post(
+                    f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+                    json={
+                        "model": settings.OLLAMA_VISION_MODEL or settings.OLLAMA_MODEL,
+                        "prompt": prompt,
+                        "images": [data],
+                        "stream": False
+                    }
+                )
+                transcription = res.json().get("response", "").strip()
+                transcription = transcription.strip("`").replace("latex\n", "").strip()
+                return {
+                    "latex": transcription,
+                    "text": transcription,
+                    "success": True
+                }
+        except Exception as e:
+            print(f"Error in recognize_handwritten_math with Ollama: {e}")
+            return {
+                "latex": "",
+                "text": f"Error recognizing math: {str(e)}",
+                "success": False
+            }
+
     try:
         model = genai.GenerativeModel(model_name=settings.GEMINI_MODEL)
-        prompt = (
-            "You are an expert mathematical handwriting recognition engine.\n"
-            "Examine this handwritten canvas image and transcribe the mathematical formulas, "
-            "numbers, expressions, or reasoning into clean LaTeX and plain text.\n\n"
-            "Rules:\n"
-            "1. Output ONLY the recognized math expression (e.g. `3x + 5 = 20` or `\\frac{a}{b} = \\sqrt{c}`).\n"
-            "2. If multiple lines exist, separate them with standard newlines.\n"
-            "3. Do NOT include markdown code fences (like ```), markdown conversational filler, or commentary.\n"
-            "4. If no legible math or text is found, output: [Empty scratchpad]."
-        )
-
         image_part = {
             "mime_type": "image/png",
             "data": image_bytes
@@ -353,6 +479,7 @@ async def recognize_handwritten_math(image_base64_or_data_url: str) -> dict:
             "success": False
         }
 
+
 class MisconceptionClusterItem(BaseModel):
     id: str = Field(description="Short identifier for the misconception")
     misconception_name: str = Field(description="Clear name for the conceptual misunderstanding")
@@ -373,7 +500,7 @@ async def synthesize_classwide_misconceptions(failed_attempts_data: List[dict]) 
     if not failed_attempts_data:
         return []
 
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         mock_clusters = []
         for idx, item in enumerate(failed_attempts_data[:3], 1):
             q_text = item.get("question_text", "Sample Question")
@@ -389,6 +516,44 @@ async def synthesize_classwide_misconceptions(failed_attempts_data: List[dict]) 
             })
         return mock_clusters
 
+    prompt = (
+        "You are an expert diagnostic pedagogical analyst for educators.\n"
+        "Below is the data of student failed attempts and Socratic chat interactions for classroom questions:\n\n"
+        f"{failed_attempts_data}\n\n"
+        "Task: Synthesize and group these student mistakes into 1 to 5 high-impact Misconception Clusters.\n"
+        "For each cluster, specify:\n"
+        "1. `id`: short slug identifier\n"
+        "2. `misconception_name`: concise, descriptive educational name (e.g. 'Premature Rounding in Multi-Step Calculations')\n"
+        "3. `severity`: 'High' (if 3+ students), 'Medium' (if 2 students), 'Low' (if 1 student)\n"
+        "4. `affected_students`: list of student emails who made this error\n"
+        "5. `question_text`: relevant question statement\n"
+        "6. `root_cause`: clear diagnostic analysis of why students are making this error\n"
+        "7. `recommended_remediation`: a specific 2-minute actionable classroom remediation prompt, counter-example, or check-for-understanding question the teacher can use immediately."
+        "\nReturn ONLY valid JSON matching this schema: {\"clusters\": [{\"id\": \"...\", \"misconception_name\": \"...\", \"severity\": \"High\"|\"Medium\"|\"Low\", \"affected_students\": [\"...\"], \"question_text\": \"...\", \"root_cause\": \"...\", \"recommended_remediation\": \"...\"}]}"
+    )
+
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            json_text = await query_ollama_json(prompt, temperature=0.3)
+            parsed = MisconceptionClustersResponse.model_validate_json(json_text)
+            return [c.model_dump() for c in parsed.clusters]
+        except Exception as e:
+            print(f"Error in synthesize_classwide_misconceptions with Ollama: {e}")
+            fallback_clusters = []
+            for idx, item in enumerate(failed_attempts_data, 1):
+                q_text = item.get("question_text", "Question")
+                students = item.get("students", [])
+                fallback_clusters.append({
+                    "id": f"misc-err-{idx}",
+                    "misconception_name": f"Difficulty with: {q_text[:40]}...",
+                    "severity": "Medium",
+                    "affected_students": students,
+                    "question_text": q_text,
+                    "root_cause": "Multiple students submitted incorrect attempts without reaching the solution.",
+                    "recommended_remediation": f"Review key principles for '{q_text[:50]}' as a warm-up exercise."
+                })
+            return fallback_clusters
+
     try:
         model = genai.GenerativeModel(
             model_name=settings.GEMINI_MODEL,
@@ -398,22 +563,6 @@ async def synthesize_classwide_misconceptions(failed_attempts_data: List[dict]) 
                 "temperature": 0.3
             }
         )
-
-        prompt = (
-            "You are an expert diagnostic pedagogical analyst for educators.\n"
-            "Below is the data of student failed attempts and Socratic chat interactions for classroom questions:\n\n"
-            f"{failed_attempts_data}\n\n"
-            "Task: Synthesize and group these student mistakes into 1 to 5 high-impact Misconception Clusters.\n"
-            "For each cluster, specify:\n"
-            "1. `id`: short slug identifier\n"
-            "2. `misconception_name`: concise, descriptive educational name (e.g. 'Premature Rounding in Multi-Step Calculations')\n"
-            "3. `severity`: 'High' (if 3+ students), 'Medium' (if 2 students), 'Low' (if 1 student)\n"
-            "4. `affected_students`: list of student emails who made this error\n"
-            "5. `question_text`: relevant question statement\n"
-            "6. `root_cause`: clear diagnostic analysis of why students are making this error\n"
-            "7. `recommended_remediation`: a specific 2-minute actionable classroom remediation prompt, counter-example, or check-for-understanding question the teacher can use immediately."
-        )
-
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         parsed = MisconceptionClustersResponse.model_validate_json(json_text)
@@ -452,7 +601,7 @@ async def generate_remediation_questions_from_cluster(
     Generates 3 targeted practice questions designed specifically to counter a detected misconception
     and reinforce conceptual understanding.
     """
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         return ExtractedQuestionsList(
             questions=[
                 ExtractedQuestion(
@@ -487,17 +636,7 @@ async def generate_remediation_questions_from_cluster(
             ]
         )
 
-    try:
-        model = genai.GenerativeModel(
-            model_name=settings.GEMINI_MODEL,
-            generation_config={
-                "response_mime_type": "application/json",
-                "response_schema": ExtractedQuestionsList,
-                "temperature": 0.3
-            }
-        )
-
-        prompt = f"""You are a master STEM educator specializing in targeted pedagogical remediation.
+    prompt = f"""You are a master STEM educator specializing in targeted pedagogical remediation.
 A cohort of students in a {grade_level} class demonstrated this specific conceptual misconception:
 
 [MISCONCEPTION NAME]
@@ -521,8 +660,32 @@ Create exactly 3 progressive remediation questions tailored to eradicate this er
 Each question must include:
 - `question_text`: Clean question statement with LaTeX math where appropriate.
 - `correct_answer`: Exact concise answer string.
-- `steps`: Clear, chronological step-by-step Socratic solution steps."""
+- `steps`: Clear, chronological step-by-step Socratic solution steps.
+Return ONLY valid JSON matching this schema: {{\"questions\": [{{\"question_text\": \"...\", \"correct_answer\": \"...\", \"steps\": [\"...\"]}}]}}"""
 
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            json_text = await query_ollama_json(prompt, temperature=0.3)
+            return ExtractedQuestionsList.model_validate_json(json_text)
+        except Exception as e:
+            print(f"Error in generate_remediation_questions_from_cluster with Ollama: {e}")
+            return await generate_assignment_from_prompt(
+                topic=misconception_name,
+                grade_level=grade_level,
+                difficulty="Medium",
+                num_questions=3,
+                question_type="AUTO"
+            )
+
+    try:
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": ExtractedQuestionsList,
+                "temperature": 0.3
+            }
+        )
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         parsed = ExtractedQuestionsList.model_validate_json(json_text)
@@ -579,7 +742,7 @@ async def generate_personalized_study_guide(
     """
     topic_header = assignment_title or "Recent Learning & Practice"
 
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         # Mock structured response for testing/dev environments
         sample_mistakes = []
         for s in submission_data:
@@ -633,17 +796,7 @@ async def generate_personalized_study_guide(
             ]
         }
 
-    try:
-        model = genai.GenerativeModel(
-            model_name=settings.GEMINI_MODEL,
-            generation_config={
-                "response_mime_type": "application/json",
-                "response_schema": PersonalizedStudyGuideResponse,
-                "temperature": 0.3
-            }
-        )
-
-        prompt = f"""You are an elite empathetic AI tutor. Create an individualized, high-impact "Mistake Journal & Formula Vault" Study Guide for student {student_email}.
+    prompt = f"""You are an elite empathetic AI tutor. Create an individualized, high-impact "Mistake Journal & Formula Vault" Study Guide for student {student_email}.
 
 [TOPIC / CONTEXT]
 {topic_header}
@@ -657,8 +810,64 @@ TASK:
 3. `mastery_score_text`: Summary performance badge text.
 4. `mistakes`: For each question where the student had an initial error or Socratic struggle, diagnose the exact misunderstanding and provide a crisp 1-sentence `takeaway_rule`.
 5. `formula_vault`: 2 to 4 essential mathematical/scientific formulas or algebraic properties needed for this topic, formatted in clean LaTeX syntax.
-6. `self_check_questions`: 2 quick diagnostic check questions with concise step-by-step solutions to allow the student to test their retention."""
+6. `self_check_questions`: 2 quick diagnostic check questions with concise step-by-step solutions to allow the student to test their retention.
+Return ONLY valid JSON matching this schema:
+{{
+  "title": "...",
+  "summary": "...",
+  "mastery_score_text": "...",
+  "mistakes": [{{"question_text": "...", "student_initial_attempt": "...", "underlying_misunderstanding": "...", "takeaway_rule": "..."}}],
+  "formula_vault": [{{"name": "...", "latex_formula": "...", "when_to_use": "..."}}],
+  "self_check_questions": [{{"question": "...", "answer": "...", "explanation": "..."}}]
+}}"""
 
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            json_text = await query_ollama_json(prompt, temperature=0.3)
+            parsed = PersonalizedStudyGuideResponse.model_validate_json(json_text)
+            data = parsed.model_dump()
+            data["total_reviewed_questions"] = len(submission_data)
+            return data
+        except Exception as e:
+            print(f"Error in generate_personalized_study_guide with Ollama: {e}")
+            return {
+                "title": f"Study Guide & Cheat Sheet: {topic_header}",
+                "summary": "Here is a personalized summary of key rules and problem-solving steps based on your recent practice.",
+                "mastery_score_text": "Review & Practice",
+                "total_reviewed_questions": len(submission_data),
+                "mistakes": [
+                    {
+                        "question_text": "Review recent questions",
+                        "student_initial_attempt": "Various attempts",
+                        "underlying_misunderstanding": "Intermediate arithmetic or sign operations.",
+                        "takeaway_rule": "Always verify each step before proceeding to the final calculation."
+                    }
+                ],
+                "formula_vault": [
+                    {
+                        "name": "General Algebraic Balance",
+                        "latex_formula": "f(x) = g(x) \\implies f(x) \\pm c = g(x) \\pm c",
+                        "when_to_use": "Apply the exact same operation to both sides of the equal sign."
+                    }
+                ],
+                "self_check_questions": [
+                    {
+                        "question": "What is the first step in solving 3x - 7 = 14?",
+                        "answer": "Add 7 to both sides (3x = 21)",
+                        "explanation": "Isolate the variable term first by undoing subtraction with addition."
+                    }
+                ]
+            }
+
+    try:
+        model = genai.GenerativeModel(
+            model_name=settings.GEMINI_MODEL,
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": PersonalizedStudyGuideResponse,
+                "temperature": 0.3
+            }
+        )
         response = await model.generate_content_async(prompt)
         json_text = get_safe_response_text(response)
         parsed = PersonalizedStudyGuideResponse.model_validate_json(json_text)
@@ -696,6 +905,7 @@ TASK:
                 }
             ]
         }
+
 
 
 

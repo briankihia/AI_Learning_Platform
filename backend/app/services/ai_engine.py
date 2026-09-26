@@ -1,9 +1,34 @@
 import re
+import json
 from decimal import Decimal
+import httpx
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
 from typing import List, Dict, Any, AsyncGenerator, Optional
 from app.config import settings
+
+
+def clean_json_text(text: str) -> str:
+    """Cleans up markdown fences around JSON responses."""
+    text = text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
+
+
+def is_mock_mode() -> bool:
+    """Returns True if the system is configured in test/mock mode."""
+    if settings.AI_PROVIDER in ("mock", "test"):
+        return True
+    if settings.AI_PROVIDER != "ollama" and (settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY):
+        return True
+    return False
+
+
 
 
 # Gemini 2.5 Flash Rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
@@ -156,9 +181,9 @@ async def stream_socratic_response(
     streak_days: int = 1
 ) -> AsyncGenerator[str, None]:
     """
-    Asynchronously streams Socratic guidance to the student using Google Gemini.
+    Asynchronously streams Socratic guidance to the student using Ollama or Google Gemini.
     """
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         # Mock streaming for testing/dev environments
         mock_chunks = [
             "Hello! ",
@@ -183,6 +208,73 @@ async def stream_socratic_response(
         grit_score=grit_score,
         streak_days=streak_days
     )
+
+    if settings.AI_PROVIDER == "ollama":
+        messages = [{"role": "system", "content": system_prompt}]
+        for msg in chat_history:
+            messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat",
+                    json={
+                        "model": settings.OLLAMA_MODEL,
+                        "messages": messages,
+                        "stream": True,
+                        "options": {
+                            "temperature": 0.3
+                        }
+                    }
+                ) as response:
+                    in_thought = False
+                    buffer = ""
+                    async for line in response.aiter_lines():
+                        if not line.strip():
+                            continue
+                        chunk_data = json.loads(line)
+                        content = chunk_data.get("message", {}).get("content", "")
+                        if not content:
+                            continue
+                        buffer += content
+
+                        while buffer:
+                            if not in_thought:
+                                match_open = re.search(r"<?thought\s*>", buffer, re.IGNORECASE)
+                                if match_open:
+                                    start_idx = match_open.start()
+                                    if start_idx > 0:
+                                        yield buffer[:start_idx]
+                                    buffer = buffer[match_open.end():]
+                                    in_thought = True
+                                else:
+                                    partial_match = re.search(r"(<|<?[tT][hH]?[oO]?[uU]?[gG]?[hH]?[tT]?>?)$", buffer)
+                                    if partial_match:
+                                        hold_len = len(partial_match.group(1))
+                                        safe_to_yield = buffer[:-hold_len]
+                                        buffer = buffer[-hold_len:]
+                                        if safe_to_yield:
+                                            yield safe_to_yield
+                                        break
+                                    else:
+                                        yield buffer
+                                        buffer = ""
+
+                            if in_thought:
+                                match_close = re.search(r"</thought\s*>", buffer, re.IGNORECASE)
+                                if match_close:
+                                    buffer = buffer[match_close.end():].lstrip("\r\n")
+                                    in_thought = False
+                                else:
+                                    break
+
+                    if buffer and not in_thought:
+                        yield buffer
+            return
+        except Exception as e:
+            yield f"Error calling Ollama AI engine: {str(e)}"
+            return
     
     # Map messages format to Gemini contents: role mapping (user -> user, assistant -> model)
     contents = []
@@ -252,10 +344,10 @@ async def stream_socratic_response(
 
 async def evaluate_answer_with_ai(question_text: str, correct_answer: str, student_answer: str) -> bool:
     """
-    Uses Gemini to evaluate if the student's answer is equivalent to the correct answer,
+    Evaluates if the student's answer is equivalent to the correct answer,
     or grades it against the question statement directly if no correct answer is set.
     """
-    if settings.GEMINI_API_KEY == "mock-key-for-testing" or settings.GEMINI_API_KEY.startswith("mock"):
+    if is_mock_mode():
         # For mock/testing: check if the student's answer contains the correct answer
         if not correct_answer.strip():
             # If blank, mark as correct if student has any reasonable response for tests
@@ -278,6 +370,23 @@ async def evaluate_answer_with_ai(question_text: str, correct_answer: str, stude
             f"For example, 'x=5' is correct if the answer is '5', '1/2' is correct if the answer is '0.5'. "
             f"Respond with exactly one word: 'CORRECT' or 'INCORRECT'."
         )
+
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                res = await client.post(
+                    f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+                    json={
+                        "model": settings.OLLAMA_MODEL,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {"temperature": 0.0}
+                    }
+                )
+                text = res.json().get("response", "").strip().upper()
+                return "CORRECT" in text and "INCORRECT" not in text
+        except Exception:
+            return correct_answer.strip().lower() in student_answer.lower() if correct_answer.strip() else student_answer.strip() != ""
         
     try:
         model = genai.GenerativeModel(settings.GEMINI_MODEL)
@@ -289,8 +398,6 @@ async def evaluate_answer_with_ai(question_text: str, correct_answer: str, stude
         return False
 
 
-import json
-
 async def generate_daily_workout_with_ai(
     weakest_concepts: List[str],
     strong_concepts: List[str],
@@ -300,10 +407,10 @@ async def generate_daily_workout_with_ai(
     persona: str = "MENTOR"
 ) -> Optional[Dict[str, Any]]:
     """
-    Dynamically generates today's 3-stage cognitive workout using Gemini LLM.
+    Dynamically generates today's 3-stage cognitive workout using Ollama or Gemini LLM.
     Embeds student's custom interest analogies and targets their exact weak concepts and blindspots.
     """
-    if settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY:
+    if is_mock_mode():
         return None
 
     interests_str = ", ".join(interests) if interests else "Science, Sports, Gaming"
@@ -357,16 +464,31 @@ Create a personalized 3-stage workout in JSON format with this EXACT structure:
 Return ONLY valid JSON with no extra markdown fences or surrounding commentary.
 """
 
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                res = await client.post(
+                    f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+                    json={
+                        "model": settings.OLLAMA_MODEL,
+                        "prompt": prompt,
+                        "format": "json",
+                        "stream": False,
+                        "options": {"temperature": 0.4}
+                    }
+                )
+                text = res.json().get("response", "").strip()
+                text = clean_json_text(text)
+                return json.loads(text)
+        except Exception as e:
+            print(f"Dynamic workout Ollama generation note: {e}")
+            return None
+
     try:
         model = genai.GenerativeModel(settings.GEMINI_MODEL)
         response = await model.generate_content_async(prompt)
         text = get_safe_response_text(response).strip()
-        if text.startswith("```json"):
-            text = text[7:]
-        if text.startswith("```"):
-            text = text[3:]
-        if text.endswith("```"):
-            text = text[:-3]
+        text = clean_json_text(text)
         data = json.loads(text.strip())
         return data
     except Exception as e:
@@ -381,12 +503,12 @@ async def generate_teach_ai_chat_response(
     learner_message: str
 ) -> Dict[str, Any]:
     """
-    Dynamically generates the AI student's reaction in the Feynman arena using Gemini.
+    Dynamically generates the AI student's reaction in the Feynman arena using Ollama or Gemini.
     If the explanation is thorough, evaluates mastery (0-100) and marks completed.
     """
     user_msgs_count = sum(1 for m in chat_history if m.get("role") == "user") + 1
     
-    if settings.GEMINI_API_KEY.startswith("mock") or not settings.GEMINI_API_KEY:
+    if is_mock_mode():
         if user_msgs_count >= 2:
             return {
                 "ai_reply": f"Aha, that makes total sense now! You explained {concept_topic} clearly without jargon. Mastery evaluation complete!",
@@ -400,6 +522,7 @@ async def generate_teach_ai_chat_response(
             "mastery_rating": None,
             "clarity_feedback": None
         }
+
     
     history_str = "\n".join(f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in chat_history)
     
@@ -433,16 +556,36 @@ Return JSON with this EXACT structure:
 }}
 """
 
+    if settings.AI_PROVIDER == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                res = await client.post(
+                    f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+                    json={
+                        "model": settings.OLLAMA_MODEL,
+                        "prompt": prompt,
+                        "format": "json",
+                        "stream": False,
+                        "options": {"temperature": 0.3}
+                    }
+                )
+                text = res.json().get("response", "").strip()
+                text = clean_json_text(text)
+                return json.loads(text)
+        except Exception as e:
+            print(f"Feynman Ollama chat generation fallback note: {e}")
+            return {
+                "ai_reply": f"That's a very helpful intuition for {concept_topic}! Can you clarify how this applies to more complex examples?",
+                "is_completed": user_msgs_count >= 2,
+                "mastery_rating": 88 if user_msgs_count >= 2 else None,
+                "clarity_feedback": "Clear explanation of core principles." if user_msgs_count >= 2 else None
+            }
+
     try:
         model = genai.GenerativeModel(settings.GEMINI_MODEL)
         response = await model.generate_content_async(prompt)
         text = get_safe_response_text(response).strip()
-        if text.startswith("```json"):
-            text = text[7:]
-        if text.startswith("```"):
-            text = text[3:]
-        if text.endswith("```"):
-            text = text[:-3]
+        text = clean_json_text(text)
         data = json.loads(text.strip())
         return data
     except Exception as e:
@@ -453,4 +596,5 @@ Return JSON with this EXACT structure:
             "mastery_rating": 88 if user_msgs_count >= 2 else None,
             "clarity_feedback": "Clear explanation of core principles." if user_msgs_count >= 2 else None
         }
+
 

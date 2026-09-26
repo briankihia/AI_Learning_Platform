@@ -24,6 +24,7 @@ async def test_stream_socratic_response_filters_thought(monkeypatch):
 
     # Ensure real key logic branch is triggered by mocking settings
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "real-test-key")
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
 
     mock_stream = [
         MagicMock(text="<thought>\n- Current Step: 1\n"),
